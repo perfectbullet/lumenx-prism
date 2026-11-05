@@ -1,5 +1,7 @@
 # LumenX Prism
 
+最新统一接口文档：[Prism API 接口文档](docs/api-reference.md)（2026-11-04）；机器定义：[OpenAPI 快照](docs/prism-openapi.json)。
+
 独立 AI 效果服务。当前能力：剧本实体提取，以及基于 ComfyUI 的角色、场景、道具图片异步生成。后续逐项扩展画风分析、分镜、提示词策略、视频增强与一致性评测，不代表这些能力已经实现。
 
 ## 项目边界
@@ -362,3 +364,8 @@ cd /data/aigc/lumenx-prism
 ### 独立 H3 参考图视频
 
 `/tools/h3-ref2va-v1`：直接提交提示词与 1～9 张参考图生成视频，任务与历史独立于作品制作流程，复用持久化 GPU 队列。参数、接口和存储说明见 [h3-ref2va-v1](docs/h3-ref2va-v1.md)。
+
+
+## H3 Standalone 三模式
+
+新增 `/tools/h3-t2v`、`/tools/h3-fl2va`、`/tools/h3-ref2va`。支持文生视频、首帧或首尾帧视频、图片/视频/音频多模态参考；参数由页面传入，任务、输入版本与素材保存到MongoDB及Prism本地媒体目录。旧 `h3-ref2va-v1` 保留Director模板兼容。参数、上传、模式隔离和接口见 [H3 Standalone API](docs/h3-standalone-api.md)。
