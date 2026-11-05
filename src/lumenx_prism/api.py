@@ -271,10 +271,11 @@ def list_jobs(response: Response, background_tasks:BackgroundTasks, limit: int =
               work_id: UUID | None = None, edition_id: UUID | None = None, episode_id: str | None = None, episode_ids: str | None = None,
               asset_type: Literal['character','scene','prop','image'] | None = None, name_query: str | None = Query(None,max_length=100),
               prompt_mode: Literal['asset','raw'] | None = None,
+              video_mode:Literal['t2v','fl2va','ref2va','director_ref2va']|None=None,
               scheduling_paused:bool | None=None,
               jobs=Depends(get_jobs)):
     response.headers['Cache-Control'] = 'no-store'
-    rows=job_operation(lambda: jobs.list(limit, offset, status, job_type, draft_id, revision, work_id, edition_id, episode_id, episode_ids, asset_type, name_query, prompt_mode,scheduling_paused=scheduling_paused))
+    rows=job_operation(lambda: jobs.list(limit, offset, status, job_type, draft_id, revision, work_id, edition_id, episode_id, episode_ids, asset_type, name_query, prompt_mode,scheduling_paused=scheduling_paused,video_mode=video_mode))
     background_tasks.add_task(refresh_execution_times,jobs.collection.database,[j['id'] for j in rows['items'] if j['type'] in ('image_generation','video_generation')])
     return rows
 
@@ -731,3 +732,45 @@ def work_production(work_id:UUID,edition_id:UUID,episode_id:str,jobs=Depends(get
         drafts=[Drafts.public(r) for r in jobs.collection.database.storyboard_drafts.find({'input.scene_context.work_context.'+k:v for k,v in scope.items()}).sort('updated_at',-1).limit(100)]
         return {'episode':episode,'plans':plans,'drafts':drafts,'assets':WorkAssets(jobs.collection.database).list(work_id,edition_id,[episode_id])}
     return job_operation(read)
+
+
+# Standalone H3 modes preserve the legacy Director page and task snapshots.
+from .h3_standalone import H3StandaloneInput
+
+@app.get('/tools/h3-t2v',include_in_schema=False)
+def h3_t2v_page():return console_page('h3-standalone.html')
+
+@app.get('/tools/h3-fl2va',include_in_schema=False)
+def h3_fl2va_page():return console_page('h3-standalone.html')
+
+@app.get('/tools/h3-ref2va',include_in_schema=False)
+def h3_ref2va_page():return console_page('h3-standalone.html')
+
+@app.post('/v1/videos/h3/{mode}/jobs',status_code=202,dependencies=[Depends(require_service_auth)])
+def submit_h3_standalone(mode:Literal['t2v','fl2va','ref2va'],payload:H3StandaloneInput,response:Response,
+    idempotency_key:str=Header(min_length=1,max_length=128),jobs=Depends(get_jobs),configs=Depends(get_model_configs),media=Depends(get_media)):
+    if payload.mode!=mode:raise HTTPException(422,detail={'code':'h3_mode_mismatch'})
+    return production_submit('video_generation',payload,idempotency_key,response,jobs,configs,media)
+
+@app.post('/v1/videos/h3/{mode}/jobs/{job_id}/update',dependencies=[Depends(require_service_auth)])
+def update_h3_standalone(mode:Literal['t2v','fl2va','ref2va'],job_id:UUID,payload:H3StandaloneInput,
+    idempotency_key:str=Header(min_length=1,max_length=128),expected_revision:int=Header(ge=1,alias='X-Input-Revision'),
+    jobs=Depends(get_jobs),configs=Depends(get_model_configs),media=Depends(get_media)):
+    if payload.mode!=mode:raise HTTPException(422,detail={'code':'h3_mode_mismatch'})
+    from .h3_versions import update_task
+    return job_operation(lambda:update_task(ProductionJobs(jobs.collection.database),str(job_id),payload,idempotency_key,expected_revision,configs,media))
+
+@app.get('/v1/videos/h3/{mode}/jobs/{job_id}/versions',dependencies=[Depends(require_service_auth)])
+def standalone_versions(mode:Literal['t2v','fl2va','ref2va'],job_id:UUID,response:Response,jobs=Depends(get_jobs)):
+    from .h3_versions import versions
+    row=job_operation(lambda:jobs.get(str(job_id)))
+    if row.get('request',{}).get('engine')!='standalone' or row['request'].get('mode')!=mode:raise HTTPException(404,detail={'code':'h3_task_not_found'})
+    response.headers['Cache-Control']='no-store'
+    return job_operation(lambda:versions(jobs.collection.database,str(job_id)))
+
+@app.post('/v1/media/references/{kind}',status_code=201,dependencies=[Depends(require_service_auth)])
+def upload_h3_reference(kind:Literal['audio','video'],response:Response,file:UploadFile=File(...),media=Depends(get_media)):
+    from .h3_reference_media import put_reference,LIMITS
+    content=file.file.read(LIMITS[kind]+1)
+    response.headers['Cache-Control']='no-store'
+    return config_operation(lambda:put_reference(media,content,kind))

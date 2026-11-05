@@ -58,12 +58,14 @@ def update_task(repo,id,payload,key,expected,configs,media):
         row=repo.collection.find_one({'_id':str(id)})
         if row.get('input_revision',1)!=expected:raise ConfigError('input_revision_conflict',409)
         config=configs.resolve_production_model('video_generation',payload.model_config_id)
-        refs=media.snapshot(payload.reference_media_ids)
-        if any(r['kind']!='image' for r in refs):raise ConfigError('image_reference_required',422)
+        if row['request'].get('engine')!=payload.model_dump().get('engine') or row['request'].get('mode')!=payload.model_dump().get('mode'):raise ConfigError('h3_task_mode_mismatch',409)
+        from .h3_standalone import references as standalone_references
+        refs=media.snapshot(payload.reference_media_ids) if row['request'].get('engine')!='standalone' else standalone_references(payload,media)
+        if row['request'].get('engine')!='standalone' and any(r['kind']!='image' for r in refs):raise ConfigError('image_reference_required',422)
         for r in refs:media.read_verified(r['id'],r['sha256'])
         fresh={'request':payload.model_dump(mode='json'),'effective_prompt':payload.prompt,
-            'prompt_sha256':hashlib.sha256(payload.prompt.encode()).hexdigest(),'prompt_version':'h3-ref2va-raw-v1',
-            'reference_snapshot':refs,'workflow_snapshot':snapshot(),'model_config':ModelConfigs.snapshot(config),
+            'prompt_sha256':hashlib.sha256(payload.prompt.encode()).hexdigest(),'prompt_version':'h3-'+payload.mode+'-standalone-v1' if row['request'].get('engine')=='standalone' else 'h3-ref2va-raw-v1',
+            'reference_snapshot':refs,'workflow_snapshot':snapshot(payload.model_dump(mode='json')),'model_config':ModelConfigs.snapshot(config),
             'provider':config['provider'],'requested_model':config['model']}
         counter=repo.collection.find_one_and_update({'_id':str(id),'input_revision':expected},
             {'$inc':{'revision_sequence':1}},return_document=ReturnDocument.AFTER)

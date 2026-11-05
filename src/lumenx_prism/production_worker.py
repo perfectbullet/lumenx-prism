@@ -100,12 +100,12 @@ class ProductionWorker:
                         board=BoardInput.model_validate(job['request']);content=parse_board(raw,board)
                         result={'content':content.model_dump(mode='json'),'checks':validate_board(content,board)}
                 else:
-                    if job['workflow_snapshot']!=snapshot():raise ConfigError('workflow_changed')
+                    if job['workflow_snapshot']!=snapshot(job['request']):raise ConfigError('workflow_changed')
                     params=VideoParameters.model_validate(config['parameters']);group=params.resource_group
                     if not self.jobs.acquire(job,group):
                         self.jobs.defer(job,retry_seconds=params.queue_retry_seconds);deferred=True;return True
                     ex=job.get('execution');release=not ex or ex['state']=='prepared'
-                    adapter=self.adapter_factory(self.configs.runtime_config(config))
+                    adapter=self.adapter_factory({**self.configs.runtime_config(config),'_h3_request':job['request']})
                     if not ex or ex.get('state')=='prepared':
                         adapter.preflight()
                         if not adapter.idle():
@@ -155,10 +155,13 @@ class ProductionWorker:
                         except Exception:
                             if attempt==2:raise
                             done.wait(1)
-                    if not artifact['has_audio']:raise ConfigError('video_audio_missing',502)
+                    if job['request'].get('generate_audio',True) and not artifact['has_audio']:raise ConfigError('video_audio_missing',502)
                     result={'artifacts':[artifact],'review_required':True}
                     if job['request'].get('prompt_mode')=='raw':
                         result['requested_duration']=job['request']['duration_seconds']
+                        if job['request'].get('engine')=='standalone':
+                            from .h3_standalone import frame_count
+                            result.update(mode=job['request']['mode'],frame_count=frame_count(job['request']['duration_seconds']),fps=24)
                     else:
                         result.update(shot_id=job['request']['shot_id'],requested_duration=job['request']['shot']['duration'])
             save(completed_result=result,phase='finalizing')

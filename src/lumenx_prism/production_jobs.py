@@ -61,10 +61,11 @@ class ProductionJobs(ImageJobs):
             prompt=planning_prompt(payload)
         elif kind=='video_generation' and request.get('prompt_mode')=='raw':
             config=configs.resolve_production_model(kind,payload.model_config_id)
-            refs=media.snapshot(payload.reference_media_ids)
-            if any(r['kind']!='image' for r in refs):raise ConfigError('image_reference_required',422)
+            from .h3_standalone import references as standalone_references
+            refs=media.snapshot(payload.reference_media_ids) if request.get('engine')!='standalone' else standalone_references(payload,media)
+            if request.get('engine')!='standalone' and any(r['kind']!='image' for r in refs):raise ConfigError('image_reference_required',422)
             for r in refs:media.read_verified(r['id'],r['sha256'])
-            prompt=payload.prompt;workflow=snapshot()
+            prompt=payload.prompt;workflow=snapshot(request)
         elif kind in ('video_generation','video_assembly'):
             draft=Drafts(self.collection.database).get(payload.draft_id)
             if draft['revision']!=payload.revision: raise ConfigError('storyboard_revision_conflict',409)
@@ -101,7 +102,7 @@ class ProductionJobs(ImageJobs):
         row=dict(_id=str(uuid4()),schema_version=1,type=kind,status='queued',phase='queued',created_at=utcnow(),
             started_at=None,finished_at=None,duration_ms=None,request=request,idempotency_key=key,
             request_hash=self.digest(kind,payload),effective_prompt=prompt,prompt_sha256=hashlib.sha256(prompt.encode()).hexdigest(),
-            prompt_version='h3-ref2va-raw-v1' if kind=='video_generation' and request.get('prompt_mode')=='raw' else 'work-entities-v1' if kind=='work_entities' else 'work-breakdown-v1' if kind=='work_breakdown' else 'script-production-plan-v2' if kind=='script_planning' else 'asset-description-polish-v1' if kind=='image_polish' else PROMPT_VERSION,reference_snapshot=refs,workflow_snapshot=workflow,
+            prompt_version='h3-'+request['mode']+'-standalone-v1' if request.get('engine')=='standalone' else 'h3-ref2va-raw-v1' if kind=='video_generation' and request.get('prompt_mode')=='raw' else 'work-entities-v1' if kind=='work_entities' else 'work-breakdown-v1' if kind=='work_breakdown' else 'script-production-plan-v2' if kind=='script_planning' else 'asset-description-polish-v1' if kind=='image_polish' else PROMPT_VERSION,reference_snapshot=refs,workflow_snapshot=workflow,
             model_config=ModelConfigs.snapshot(config) if config else None,provider=config['provider'] if config else 'ffmpeg',
             requested_model=config['model'] if config else 'preview-assembly',result=None,error_code=None,
             attempt=0,worker_id=None,lease_until=None,execution=None)

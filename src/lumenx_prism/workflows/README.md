@@ -21,3 +21,7 @@
 此次目录整理未改动两份运行时 JSON 的文件名、内容或哈希。原根目录 `workflows/qwen-image21-t2i.api.json` 与 `qwen-image21-v1.json` 字节完全相同，已删除重复副本。历史服务器的工作流文件不是新的源码维护入口，此次不修改远端文件或运行服务。
 
 打包配置 `pyproject.toml` 已包含 `workflows/*.json`，安装后的服务仍能按包内路径加载模板。未来新模板也统一放在本目录，并显式接入适配器、配置校验和测试；仅新增 JSON 不会自动获得新的生成能力。
+
+## Standalone 模式
+
+新增 `h3-t2v-standalone-v1.json`、`h3-fl2va-standalone-v1.json` 和 `h3-ref2va-standalone-v1.json`。前两者入口为MiniMaxH3ImageToVideo，后者为MiniMaxH3ReferenceToVideo。FL2VA使用专用FL2VA UNET，其他两者使用Ref2VA UNET。入口参数、素材loader与连线由 `h3_standalone.py` 按严格请求类型组装。旧Director JSON不变，已提交任务不切换模板。详见 [接口说明](../../../docs/h3-standalone-api.md)。

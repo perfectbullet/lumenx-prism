@@ -11,8 +11,15 @@ from .model_configs import ConfigError
 
 WORKFLOW=Path(__file__).parent/'workflows/h3-ref2va-v1.json'
 def template(): return json.loads(WORKFLOW.read_text())
-def snapshot(): return {'version':'h3-ref2va-v1','sha256':hashlib.sha256(WORKFLOW.read_bytes()).hexdigest()}
+def snapshot(request=None):
+    if request and request.get('engine')=='standalone':
+        from .h3_standalone import snapshot as standalone_snapshot
+        return standalone_snapshot(request)
+    return {'version':'h3-ref2va-v1','sha256':hashlib.sha256(WORKFLOW.read_bytes()).hexdigest()}
 def build(request,prompt,params,uploaded,job_id):
+    if request.get('engine')=='standalone':
+        from .h3_standalone import build as standalone_build
+        return standalone_build(request,prompt,uploaded,job_id)
     graph=template()
     if request.get('prompt_mode')=='raw':
         from .h3_requests import H3ReferenceInput,ASPECTS
@@ -39,6 +46,7 @@ def build(request,prompt,params,uploaded,job_id):
 
 class ComfyVideos(ComfyImages):
     def __init__(self,config):
+        self.h3_request=config.get('_h3_request')
         self.params=VideoParameters.model_validate(config['parameters'])
         self.optional_peer_base_urls=set(config.get('_optional_peer_base_urls',[]))
         self.peer_api_keys=config.get('_comfyui_peer_auth',{})
@@ -46,8 +54,13 @@ class ComfyVideos(ComfyImages):
             headers={'Authorization':'Bearer '+config['api_key']} if config.get('api_key') else {})
     def preflight(self,has_references=True):
         info=self.json('GET','/object_info');graph=template()
+        if self.h3_request and self.h3_request.get('engine')=='standalone':
+            from .h3_standalone import H3StandaloneInput,build as standalone_build
+            p=H3StandaloneInput.model_validate(self.h3_request)
+            graph=standalone_build(self.h3_request,p.prompt,['preflight']*len(p.input_media_ids),'preflight')
         if {n['class_type'] for n in graph.values()}-info.keys(): raise ConfigError('comfy_nodes_missing',422)
-        for node,key in [('127','unet_name'),('128','clip_name'),('119','vae_name'),('120','vae_name')]:
+        loaders=[('6','unet_name'),('13','clip_name'),('11','vae_name'),('24','vae_name')] if self.h3_request and self.h3_request.get('engine')=='standalone' else [('127','unet_name'),('128','clip_name'),('119','vae_name'),('120','vae_name')]
+        for node,key in loaders:
             schema=info[graph[node]['class_type']]['input']['required'][key]
             options=schema[0] if isinstance(schema[0],list) else schema[1].get('options',[])
             if graph[node]['inputs'][key] not in options: raise ConfigError('comfy_model_missing',422)
@@ -64,6 +77,14 @@ class ComfyVideos(ComfyImages):
         self.memory_status={'required_bytes':required,'available_bytes':available}
         if isinstance(available,(int,float)) and available>=required:return True
         raise ConfigError('video_gpu_memory_not_released',503)
+
+    def upload(self,media,reference):
+        if reference['kind']=='image':return super().upload(media,reference)
+        ext={'audio':'wav','video':'mp4'}[reference['kind']]
+        result=self.json('POST','/upload/image',files={'image':(reference['id']+'.'+ext,media.read_verified(reference['id'],reference['sha256']),reference['mime_type'])},data={'type':'input','overwrite':'false','subfolder':'prism'})
+        name=PurePosixPath(result.get('subfolder',''))/result['name']
+        if name.is_absolute() or '..' in name.parts:raise ConfigError('comfy_media_invalid')
+        return str(name)
 
     def download(self,descriptor):
         name=descriptor.get('filename','');folder=descriptor.get('subfolder','')

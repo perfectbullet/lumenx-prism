@@ -74,13 +74,17 @@ class Jobs:
             raise ConfigError('job_not_found', 404)
         return self.public(row)
 
-    def list(self, limit, offset, status=None, job_type=None, draft_id=None, revision=None, work_id=None, edition_id=None, episode_id=None, episode_ids=None, asset_type=None, name_query=None, prompt_mode=None, gpu_history=False, scheduling_paused=None):
+    def list(self, limit, offset, status=None, job_type=None, draft_id=None, revision=None, work_id=None, edition_id=None, episode_id=None, episode_ids=None, asset_type=None, name_query=None, prompt_mode=None, gpu_history=False, scheduling_paused=None, video_mode=None):
         query = {'status': status} if status else {}
         if job_type: query['type'] = job_type
         if scheduling_paused is not None:query['scheduling_paused']=True if scheduling_paused else {'$ne':True}
         if gpu_history:
             query['type']=job_type if job_type in ('image_generation','video_generation') else {'$in':['image_generation','video_generation']}
             query['status']=status if status in ('succeeded','failed') else {'$in':['succeeded','failed']}
+        if video_mode=='director_ref2va':
+            query['request.engine']={'$ne':'standalone'};query['request.prompt_mode']='raw'
+        elif video_mode:
+            query['request.engine']='standalone';query['request.mode']=video_mode
         if prompt_mode == 'raw':query['request.prompt_mode']='raw'
         elif prompt_mode == 'asset':query['request.prompt_mode']={'$ne':'raw'}
         for field,value in [('work_id',work_id),('edition_id',edition_id),('episode_id',episode_id)]:

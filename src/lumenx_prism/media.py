@@ -21,7 +21,7 @@ class MediaStore:
 
     @staticmethod
     def public(row):
-        return {k: row[k] for k in ('id', 'kind', 'mime_type', 'size_bytes', 'sha256', 'width', 'height', 'created_at')}
+        return {k:row[k] for k in ('id','kind','mime_type','size_bytes','sha256','width','height','created_at','duration_seconds','fps','has_audio','source_sha256') if k in row}
 
     def put(self, content, *, job_id=None, artifact_key=None):
         if not content or len(content) > MAX_BYTES:
@@ -73,7 +73,7 @@ class MediaStore:
 
     def read_verified(self, media_id, sha256=None):
         row, path = self.get(media_id)
-        if path.stat().st_size > MAX_BYTES: raise ConfigError('media_size_invalid', 413)
+        if path.stat().st_size > (128*1024*1024 if row['kind']=='video' else MAX_BYTES): raise ConfigError('media_size_invalid', 413)
         content = path.read_bytes()
         if hashlib.sha256(content).hexdigest() != (sha256 or row['sha256']):
             raise ConfigError('media_content_changed', 409)
