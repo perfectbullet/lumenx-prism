@@ -18,6 +18,19 @@ from dotenv import dotenv_values
 ROOT = Path(__file__).resolve().parents[1]
 RUN = ROOT / 'run'
 LOGS = ROOT / 'logs'
+WORKER_CAPABILITIES = {'worker': 'gpu', 'text-worker': 'text',
+                       'image-worker': 'image', 'video-worker': 'video'}
+
+
+def components_for(component):
+    # `worker` now manages both GPU consumers. Include a legacy receipt only
+    # to drain/status the old combined process; never start it through the CLI.
+    split = ['image-worker', 'video-worker']
+    if component == 'worker':
+        return split
+    if component == 'all':
+        return ['api', *split, 'text-worker']
+    return [component]
 
 
 def settings():
@@ -71,6 +84,10 @@ def start(component, env):
     if running(component):
         print(f'{component}: already running (PID {running(component)})')
         return
+    if component in ('image-worker', 'video-worker') and running('worker'):
+        raise RuntimeError('Legacy combined worker is still running; stop worker gracefully before starting split workers')
+    if component == 'worker' and any(running(c) for c in ('image-worker', 'video-worker')):
+        raise RuntimeError('Split workers are already running; cannot start a combined worker')
     if not (ROOT / '.env').is_file():
         raise RuntimeError('Missing Prism .env; sync it first')
     if component == 'api' and api_ready(env):
@@ -80,7 +97,7 @@ def start(component, env):
                    '--env-file', str(ROOT / '.env'), '--host', env.get('PRISM_BIND_HOST', '0.0.0.0'),
                    '--port', env.get('PRISM_PORT', '17178')]
     else:
-        command = [sys.executable, '-m', 'lumenx_prism.worker', '--env-file', str(ROOT / '.env'), '--capabilities', 'text' if component=='text-worker' else 'gpu']
+        command = [sys.executable, '-m', 'lumenx_prism.worker', '--env-file', str(ROOT / '.env'), '--capabilities', WORKER_CAPABILITIES[component]]
     log_path = LOGS / (component + '.log')
     with log_path.open('ab') as log:
         log.write(f'\n[{datetime.now(timezone.utc).isoformat()}] Starting {component}\n'.encode())
@@ -127,7 +144,7 @@ def stop(component, timeout):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['start', 'restart', 'stop', 'status', 'logs'])
-    parser.add_argument('component', choices=['all', 'api', 'worker', 'text-worker'], default='all', nargs='?')
+    parser.add_argument('component', choices=['all', 'api', 'worker', 'text-worker', 'image-worker', 'video-worker'], default='all', nargs='?')
     parser.add_argument('--lines', type=int, default=100)
     parser.add_argument('--follow', '-f', action='store_true')
     parser.add_argument('--timeout', type=float, default=1200, help='Graceful worker shutdown timeout, seconds')
@@ -135,7 +152,10 @@ def main():
     if args.lines < 1 or args.timeout <= 0:
         parser.error('lines and timeout must be positive')
     RUN.mkdir(mode=0o700, exist_ok=True); LOGS.mkdir(mode=0o700, exist_ok=True)
-    components = ['api', 'worker', 'text-worker'] if args.component == 'all' else [args.component]
+    components = components_for(args.component)
+    legacy = args.component in ('all', 'worker', 'image-worker', 'video-worker') and running('worker')
+    if legacy and args.action in ('status', 'logs'):
+        components = ['worker', *components]
     if args.action == 'logs':
         paths = [LOGS / (component + '.log') for component in components]
         for path in paths:
@@ -160,6 +180,8 @@ def main():
         except BlockingIOError:
             raise RuntimeError('Another start/stop/restart is in progress') from None
         if args.action in ('stop', 'restart'):
+            if legacy:
+                stop('worker', args.timeout)
             # Stop accepting new HTTP requests before draining the worker.
             for component in components:
                 stop(component, args.timeout)

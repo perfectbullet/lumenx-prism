@@ -6,23 +6,81 @@
       "type": "debugpy",
       "request": "launch",
       "module": "uvicorn",
-      "args": ["lumenx_prism.api:app", "--app-dir", "src", "--host", "127.0.0.1", "--port", "17178"],
+      "args": [
+        "lumenx_prism.api:app",
+        "--app-dir",
+        "src",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "17178"
+      ],
       "cwd": "${workspaceFolder}",
       "envFile": "${workspaceFolder}/.env",
       "console": "integratedTerminal"
     },
     {
-      "name": "Prism: Worker",
+      "name": "Prism: Text Worker",
       "type": "debugpy",
       "request": "launch",
       "module": "lumenx_prism.worker",
-      "args": ["--env-file", "${workspaceFolder}/.env"],
+      "args": [
+        "--env-file",
+        "${workspaceFolder}/.env",
+        "--capabilities",
+        "text"
+      ],
       "cwd": "${workspaceFolder}",
-      "env": {"PYTHONPATH": "${workspaceFolder}/src"},
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/src"
+      },
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "Prism: Image Worker",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "lumenx_prism.worker",
+      "args": [
+        "--env-file",
+        "${workspaceFolder}/.env",
+        "--capabilities",
+        "image"
+      ],
+      "cwd": "${workspaceFolder}",
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/src"
+      },
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "Prism: Video Worker",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "lumenx_prism.worker",
+      "args": [
+        "--env-file",
+        "${workspaceFolder}/.env",
+        "--capabilities",
+        "video"
+      ],
+      "cwd": "${workspaceFolder}",
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/src"
+      },
       "console": "integratedTerminal"
     }
   ],
   "compounds": [
-    {"name": "Prism: API + Worker", "configurations": ["Prism: API (17178)", "Prism: Worker"], "stopAll": true}
+    {
+      "name": "Prism: API + Workers",
+      "configurations": [
+        "Prism: API (17178)",
+        "Prism: Text Worker",
+        "Prism: Image Worker",
+        "Prism: Video Worker"
+      ],
+      "stopAll": true
+    }
   ]
 }

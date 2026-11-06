@@ -21,12 +21,17 @@ python -m pip install --index-url https://pypi.tuna.tsinghua.edu.cn/simple -r re
 python -m uvicorn lumenx_prism.api:app --app-dir src --env-file .env --host 127.0.0.1 --port 17178 --reload
 ```
 
-另开一个终端启动独立 worker（API 进程不会自动启动 worker）：
+分别在三个终端启动独立 worker（API 进程不会自动启动 worker；完整管理说明见 [Worker 运行与维护](docs/worker-operations.md)）：
 
 ```bash
 cd /home/zj/aigc/lumenx-prism
 conda activate lumenx_prism
-PYTHONPATH=src python -m lumenx_prism.worker --env-file .env
+# 终端 1：实体提取、规划、润色、批量编排及视频合并
+PYTHONPATH=src python -m lumenx_prism.worker --env-file .env --capabilities text
+# 终端 2：全部图片生成（图像制作台和提示词生图）
+PYTHONPATH=src python -m lumenx_prism.worker --env-file .env --capabilities image
+# 终端 3：全部视频生成（分镜视频及 T2V / FL2VA / Ref2VA）
+PYTHONPATH=src python -m lumenx_prism.worker --env-file .env --capabilities video
 ```
 
 worker 默认每秒查队列，每进程同时执行一个任务。可运行多个 worker，MongoDB 原子领取保证同一任务只被一个有效持有者执行；图片任务使用资源组互斥及 ComfyUI 队列预检，尚无通用多 GPU 容量调度。Ctrl+C / SIGTERM 停止领取新任务，等待当前推理与结果保存后退出。不要为 worker 开启自动 reload。
@@ -167,7 +172,7 @@ GET /v1/test-console/config
 
 打开同级 `../lumenx-prism.code-workspace`，同时显示 `LumenX` 和 `LumenX Prism`；两个文件夹各自保有 Git 仓库和解释器。F5 可分别启动业务后端或 Prism，工作区任务可执行 Prism 测试。
 
-本项目新增 `.vscode/launch.json`：选 `Prism: API + Worker` 可同时调试两个进程，或仅启动 `Prism: Worker` 配合已经运行的 API。请先停止占用17178端口的 API，避免重复启动；在 `worker.py` 的 `run_once` 中设置断点。暂停 worker 超过60秒会使租约失效，这是调试时也保留的保护机制。
+本项目新增 `.vscode/launch.json`：选 `Prism: API + Workers` 可同时调试 API 与三个 worker，或仅启动对应的 `Prism: Text/Image/Video Worker` 配合已经运行的 API。请先停止占用17178端口的 API，避免重复启动；在 `worker.py` 的 `run_once` 中设置断点。暂停 worker 超过60秒会使租约失效，这是调试时也保留的保护机制。
 
 安装 VS Code Python、Python Debugger 扩展。在 Prism 文件中执行 `Python: Select Interpreter`，选择 Conda 环境 `lumenx_prism` 的 Python。本项目 `.vscode/settings.json` 已配置 pytest 和 `src` 分析路径。
 
@@ -283,7 +288,7 @@ cd /data/aigc/lumenx-prism
   --index-url https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt
 ```
 
-在231管理服务（省略组件名表示 API + worker）：
+在231管理服务（省略组件名表示 API + 图片 worker + 视频 worker + 文本 worker）：
 
 ```bash
 ./scripts/prismctl.sh start
@@ -292,12 +297,14 @@ cd /data/aigc/lumenx-prism
 ./scripts/prismctl.sh status
 ./scripts/prismctl.sh logs --lines 100
 ./scripts/prismctl.sh logs api -f
-./scripts/prismctl.sh logs worker -f
+./scripts/prismctl.sh logs image-worker -f
+./scripts/prismctl.sh logs video-worker -f
+./scripts/prismctl.sh logs text-worker -f
 # 单独管理组件，例如：
 ./scripts/prismctl.sh restart api
 ```
 
-也可在本机运行 `ssh zenking@192.168.8.231 /data/aigc/lumenx-prism/scripts/prismctl.sh status`。日志为 `logs/api.log`、`logs/worker.log`。PID 及进程起始标识保存在 `run/`，重复启动不创建第二个进程；只停止记录且校验通过的进程，避免误杀 PID 复用后的其他服务。worker 收到终止信号后完成当前任务再退出，默认最多等待1200秒；超时明确失败，不强杀，也不启动第二个 worker。
+也可在本机运行 `ssh zenking@192.168.8.231 /data/aigc/lumenx-prism/scripts/prismctl.sh status`。日志分别为 `logs/api.log`、`logs/image-worker.log`、`logs/video-worker.log`、`logs/text-worker.log`。`worker` 组件名作为图片＋视频 worker 的管理别名保留；旧合并 worker 会先优雅退出，再启动拆分进程，超时不启动替代进程。PID 及进程起始标识保存在 `run/`，重复启动不创建第二个进程；只停止记录且校验通过的进程，避免误杀 PID 复用后的其他服务。worker 收到终止信号后完成当前任务再退出，默认最多等待1200秒；超时明确失败，不强杀，也不启动第二个 worker。
 
 首次切换已暂停本机 Prism API/worker，并校验迁移时所有历史媒体。共用同一 Prism 队列时，API 与 worker 应使用相同媒体文件目录；不要直接在本机重新启动 worker 与231混用各自的本地媒体目录。远端运行生成的媒体不会反向同步到本机；后续同步不会删除这些远端文件。
 
@@ -321,7 +328,7 @@ cd /data/aigc/lumenx-prism
 
 新增 `/tools/storyboards`、`/tools/videos`：从已有剧本和实体提取结果选定图片候选，生成并编辑分镜，按版本提交 H3 Ref2VA 单镜头视频，再选择候选拼接预览。默认16:9、15秒、3镜头，中文对白与环境音，不加BGM。详见 [视频制作使用说明](docs/video-production.md)。
 
-231服务管理现在包含 `api`、`worker`（GPU）和 `text-worker`；长视频任务不阻塞文本任务。图片和视频共享GPU资源锁，切换前卸载空闲实例的模型，视频等待显存实际释放后提交。仅接入 Ref2VA 图片参考路线，不代表首尾帧、音视频参考或声音克隆可用。
+231服务管理包含 `api`、`image-worker`、`video-worker` 和 `text-worker`；图片和视频各自独立消费，长视频任务不再阻塞另一 GPU 上的图片任务。同一物理 GPU 必须配置相同资源组，图片和视频继续共享该组的持久化互斥锁、暂停开关及显存门槛；不同资源组可并行。切换前卸载空闲实例的模型，视频等待显存实际释放后提交。视频模式和参考素材范围以 [H3 Standalone API](docs/h3-standalone-api.md) 为准；模式接入不等于声音克隆效果已验收。
 
 ## 图像描述润色（2026-10-30）
 

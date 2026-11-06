@@ -109,7 +109,7 @@ MP 按 `宽 × 高 ÷ 1,000,000` 计算。参考 [ComfyUI Manager 的 H3 参数�
 - 重试：原 `POST /v1/jobs/{id}/retry-video`，失败任务先核对在途执行，再按原输入恢复或重排，编号与顺序不变。
 - 更新：`POST /v1/videos/h3/{mode}/jobs/{id}/update`，完整输入、Idempotency-Key和X-Input-Revision必填；同任务不能跨模式/跨新旧引擎更新，冲突返回409。
 - 版本：`GET /v1/videos/h3/{mode}/jobs/{id}/versions`，旧版输入与结果保存在ai_job_input_versions。更新进行中任务时先存待执行版本，当前执行完成并释放资源后再应用。
-- 共用现有GPU worker、资源锁、FIFO、显存等待、全局暂停和单任务暂缓；不因新模式自动解除暂停。GPU显存门槛沿用MongoDB运行配置。
+- 各视频模式共用独立 `video-worker`；与 `image-worker` 共用资源组锁、FIFO、显存等待、全局暂停和单任务暂缓机制；不因新模式自动解除暂停。GPU显存门槛沿用MongoDB运行配置。
 - 生成结果保存到Prism本地，通过任务result.artifacts中的下载地址回收；不自动写入LumenX正式资产。
 
 ## 231 功能联调记录（2026-11-04）

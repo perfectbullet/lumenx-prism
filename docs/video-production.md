@@ -63,19 +63,21 @@ H3 Ref2VA 提示词固定顺序：`subject_definitions`、`summary`、`retention
 
 ## Worker 与显存
 
-`prismctl.sh` 默认管理 API、GPU worker（组件名 `worker`）和文本 worker（`text-worker`）：
+`prismctl.sh` 默认管理 API、图片 worker（`image-worker`）、视频 worker（`video-worker`）和文本 worker（`text-worker`）：
 
 ```bash
 ./scripts/prismctl.sh status
 ./scripts/prismctl.sh restart
-./scripts/prismctl.sh logs worker -f
+./scripts/prismctl.sh logs image-worker -f
+./scripts/prismctl.sh logs video-worker -f
 ./scripts/prismctl.sh logs text-worker -f
 # 开发时分别运行；API和worker必须使用相同数据库和媒体根目录
 python -m lumenx_prism.worker --env-file .env --capabilities text
-python -m lumenx_prism.worker --env-file .env --capabilities gpu
+python -m lumenx_prism.worker --env-file .env --capabilities image
+python -m lumenx_prism.worker --env-file .env --capabilities video
 ```
 
-`--capabilities all` 保留单进程开发兼容方式；231使用分开的文本和GPU进程。视频不会阻塞实体提取与分镜文本生成。图片和视频共用 `231-gpu0`，不能以端口分配两份GPU容量。
+`--capabilities all` 和 `gpu` 保留旧单进程兼容方式；231使用独立图片、视频及文本进程。视频不会阻塞另一 GPU 上的图片生成，也不会阻塞实体提取与分镜文本生成。资源组从 MongoDB 配置读取；同一物理 GPU 必须使用相同资源组，不能以端口分配两份容量。`worker` 管理组件名作为图片＋视频进程组别名保留，见 [Worker 运行与维护](worker-operations.md)。
 
 持有资源锁并确认双方队列空闲后，请求空闲对端 `/free` 卸载模型。视频还卸载本实例缓存并等待实际可用显存达到 `min_free_vram_mb`，45秒内未释放则明确失败，不冒险提交。模型仍可能在推理时OOM，该检查不保证峰值显存足够。若需要停止容器，先停止GPU worker接收新任务、等待在途任务完成，再通过 Manager 队列保护操作，避免全局中断。
 

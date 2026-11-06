@@ -74,3 +74,51 @@ def test_host_config_overrides_paths_without_modifying_synchronized_env(tmp_path
     assert env['PRISM_SERVICE_AUTH_ENABLED'] == 'false'
     assert env['PRISM_MEDIA_ROOT'].startswith('/data/aigc/lumenx-prism/')
     assert (tmp_path / '.env').read_bytes() == original
+
+
+def test_split_worker_commands_and_logs(tmp_path, monkeypatch):
+    m = manager(tmp_path, monkeypatch)
+    try:
+        for name, capability in [('image-worker', 'image'), ('video-worker', 'video')]:
+            m.start(name, m.settings())
+            command = Path(f'/proc/{m.running(name)}/cmdline').read_bytes().split(b'\0')
+            assert command[command.index(b'--capabilities') + 1] == capability.encode()
+            assert (m.LOGS / f'{name}.log').exists()
+        with pytest.raises(RuntimeError, match='Split workers'):
+            m.start('worker', m.settings())
+    finally:
+        for name in ('image-worker', 'video-worker'):
+            m.stop(name, 2)
+
+
+def test_cli_drains_legacy_before_starting_split_workers(tmp_path, monkeypatch):
+    m = manager(tmp_path, monkeypatch)
+    monkeypatch.setattr(m, 'running', lambda c: 123 if c == 'worker' else None)
+    stopped, started = [], []
+    monkeypatch.setattr(m, 'stop', lambda c, timeout: stopped.append(c))
+    monkeypatch.setattr(m, 'start', lambda c, env: started.append(c))
+    monkeypatch.setattr(m.sys, 'argv', ['prismctl', 'restart', 'worker'])
+    assert m.main() == 0
+    assert stopped == ['worker', 'image-worker', 'video-worker']
+    assert started == ['image-worker', 'video-worker']
+
+
+def test_legacy_drain_timeout_never_starts_split_workers(tmp_path, monkeypatch):
+    m = manager(tmp_path, monkeypatch)
+    monkeypatch.setattr(m, 'running', lambda c: 123 if c == 'worker' else None)
+    def timeout(*a):
+        raise RuntimeError('still shutting down')
+    monkeypatch.setattr(m, 'stop', timeout)
+    monkeypatch.setattr(m, 'start', lambda *a: pytest.fail('Must finish draining first'))
+    monkeypatch.setattr(m.sys, 'argv', ['prismctl', 'restart', 'worker'])
+    with pytest.raises(RuntimeError, match='still shutting down'):
+        m.main()
+
+
+def test_direct_split_start_refuses_live_legacy_worker(tmp_path, monkeypatch):
+    m = manager(tmp_path, monkeypatch)
+    monkeypatch.setattr(m, 'running', lambda c: 123 if c == 'worker' else None)
+    with pytest.raises(RuntimeError, match='Legacy combined worker'):
+        m.start('image-worker', m.settings())
+    with pytest.raises(RuntimeError, match='Legacy combined worker'):
+        m.start('video-worker', m.settings())

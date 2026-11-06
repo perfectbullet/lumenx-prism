@@ -60,3 +60,11 @@
 ### 迁移后的旧图片 peer
 
 H3 旧任务的模型快照可能仍列有原 231 图片实例作为缓存清理 peer。运行时仅对“已不再是默认图片配置、且无 Prism 排队/执行中图片任务引用”的已登记图片 peer 做兼容：连接明确断开时允许跳过，仍执行 H3 本机队列及至少 30 GiB 空闲显存检查；在线忙碌或响应超时不会被跳过。未登记的 peer 和仍在使用的配置保持必需依赖，暂时不可用时任务排队等待并说明原因。该处理不修改历史任务输入、模型版本或默认视频模型。
+
+## 独立图片与视频 Worker（2026-11-06）
+
+图片由 `image-worker`、视频由 `video-worker` 独立消费；文本规划、润色、批量编排及视频合并由 `text-worker` 消费。不同资源组可以并行，同一物理 GPU 仍通过 MongoDB `ai_resources` 互斥。全局暂停、单任务暂停、显存不足排队及每组 FIFO 保持生效。
+
+单独管理：`./scripts/prismctl.sh restart image-worker`、`restart video-worker`；日志为 `logs/image-worker.log`、`logs/video-worker.log`。`restart worker` 兼容旧命令：先优雅停止旧合并进程（如存在），再启动两个消费者，停止超时则不启动替代进程。任务 ID、顺序和输入沿用原队列。
+
+完整启动、迁移和故障处理见 [Worker 运行与维护](worker-operations.md)。
