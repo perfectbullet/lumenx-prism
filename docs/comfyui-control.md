@@ -68,3 +68,17 @@ H3 旧任务的模型快照可能仍列有原 231 图片实例作为缓存清理
 单独管理：`./scripts/prismctl.sh restart image-worker`、`restart video-worker`；日志为 `logs/image-worker.log`、`logs/video-worker.log`。`restart worker` 兼容旧命令：先优雅停止旧合并进程（如存在），再启动两个消费者，停止超时则不启动替代进程。任务 ID、顺序和输入沿用原队列。
 
 完整启动、迁移和故障处理见 [Worker 运行与维护](worker-operations.md)。
+
+## 当前图片服务路由（2026-11-06核对）
+
+图像制作台与提示词生图都通过 `/v1/images/generate/jobs` 使用默认图片模型。当前是 **230 Qwen-Image 2.1**，服务地址 `http://192.168.100.230:8190`，资源组 `230-gpu0`。图片控制台恢复旧输入后，新任务也使用当前默认图片模型；不改变旧任务的模型快照。
+
+配置保存在Prism自己的MongoDB数据库，不在页面或.env写死：
+
+| 集合／记录 | 当前关系 |
+|---|---|
+| `model_comfigs`，`_id=bindings` | `image_generation_id=b80db1ac-7790-42cc-a128-712285dde21c` |
+| `model_comfigs`，对应图片模型 | `comfyui_api_config_id=7a5629b6-086e-4907-bc41-f50cb5b8230d` |
+| `comfyui_api_config`，对应服务记录 | `base_url`、`resource_group`、启用状态、超时及轮询参数 |
+
+编辑服务使用 `/v1/comfyui-api-configs/{id}`；调整默认模型绑定使用 `PUT /v1/model-configs/{id}/image-generation`。当前模型和服务已绑定230，本轮核对后未重复修改数据库配置。
