@@ -1848,3 +1848,11 @@ HTTP错误通常为`{"detail":{"code":"错误码"}}`；字段校验为422及deta
 - [ComfyUI任务管理](comfyui-control.md)
 
 文档核对：本文件的接口清单应与同目录prism-openapi.json的HTTP路径和方法一一对应；快照未填写真实token、供应商密钥或数据库连接串。在线版本后续变化时，应以部署版本的/openapi.json与对应代码重新生成字段清单，并复核手写业务规则。
+
+## 人物一致性检测（开发测试）
+
+测试页为 `/tools/identity-detection`。先用模型配置接口登记已运行的 InsightFace Server，配置 `kind=video`、`provider=insightface`、`protocol=custom_http`、服务 Base URL 和 InsightFace 服务 API key。测试页从下拉列表选择已启用的模型，供应商密钥保存在模型配置中。
+
+`POST /v1/videos/identity-detection/jobs` 返回 202，要求 `Idempotency-Key`。请求包含 `video_media_id`、`reference_media_id`、`model_config_id` 和可选 `threshold`（0～1，默认 0.4）。已有视频媒体支持最长 16 秒。测试页上传复用参考视频入口（2～15 秒），也可直接使用 H3 Ref2VA 已生成的视频。参考图有多张脸时，按 `center_largest` 选取面积减去两倍中心距离平方得分最高的一张。结果中的 `reference_selection` 记录检出数量和选中框。
+
+由独立 identity-worker 每秒抽样一帧，通过 InsightFace `/v1/detect` 和 `/v1/compare` 判断。用 `GET /v1/jobs/{job_id}` 查询结果。`samples` 为抽样点和相似度，`anomaly_intervals` 为抽样估算区间，状态包括疑似错脸、无脸和多脸。多人样本逐张比对，只有达到阈值的最高分人脸标绿。成功结果的 `artifacts` 包含带框 MP4，页面并排展示送检原片和标注视频。框按采样时间生成，区间精度受采样间隔限制。此接口提供人物一致性校准流程的检测结果。

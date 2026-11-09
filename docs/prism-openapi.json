@@ -565,7 +565,8 @@
                     "image_polish",
                     "script_planning",
                     "work_breakdown",
-                    "work_entities"
+                    "work_entities",
+                    "identity_detection"
                   ],
                   "type": "string"
                 },
@@ -4607,6 +4608,60 @@
           }
         }
       }
+    },
+    "/v1/videos/identity-detection/jobs": {
+      "post": {
+        "summary": "Submit Identity Detection",
+        "operationId": "submit_identity_detection_v1_videos_identity_detection_jobs_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentityDetectionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6392,6 +6447,40 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "IdentityDetectionInput": {
+        "properties": {
+          "video_media_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Video Media Id"
+          },
+          "reference_media_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Reference Media Id"
+          },
+          "model_config_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Model Config Id"
+          },
+          "threshold": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Threshold",
+            "default": 0.4
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "video_media_id",
+          "reference_media_id",
+          "model_config_id"
+        ],
+        "title": "IdentityDetectionInput"
       },
       "ImagePolishInput": {
         "properties": {

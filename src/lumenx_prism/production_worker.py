@@ -65,6 +65,13 @@ class ProductionWorker:
         try:
             if job.get('completed_result'):
                 result=job['completed_result']
+            elif job['type']=='identity_detection':
+                from .identity_detection import detect_identity, identity_config
+                config = identity_config(self.configs, job['model_config']['id'])
+                if config['revision'] != job['model_config']['revision']:
+                    raise ConfigError('model_config_changed')
+                save(phase='inference')
+                result = detect_identity(self.media, job['reference_snapshot'], job['request'], config, job['_id'])
             elif job['type']=='video_assembly':
                 save(phase='assembling');result={'artifacts':[assemble(self.media,job['reference_snapshot'],job['_id'])],'review_required':True}
             else:

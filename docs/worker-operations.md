@@ -1,6 +1,6 @@
 # Worker 运行与维护
 
-更新：2026-11-06。231 已从合并 GPU worker 切换为独立图片、视频 worker；API 与文本 worker 保持运行。
+更新：2026-11-09。231 分别运行图片、视频、文本及人物一致性检测 worker。
 
 ## 进程职责
 
@@ -10,6 +10,7 @@
 | image-worker | image | 图像制作台、提示词生图及批量子任务的图片生成 | logs/image-worker.log |
 | video-worker | video | 分镜视频、T2V、FL2VA、新旧 Ref2VA 视频生成 | logs/video-worker.log |
 | text-worker | text | 实体提取、作品分集、规划、润色、分镜、批量编排及 CPU 视频合并 | logs/text-worker.log |
+| identity-worker | identity | 人物一致性检测、InsightFace 调用与离线标注 MP4 | logs/identity-worker.log |
 
 每个 worker 同时处理一个任务；不同 GPU 的图片和视频可并行。同类任务仍由各自消费者串行执行，当前不是通用 GPU 集群弹性调度。视频合并属于 CPU 工作，仍可能等待文本 worker 完成当前任务。
 
@@ -24,11 +25,12 @@
 ./scripts/prismctl.sh restart image-worker
 ./scripts/prismctl.sh restart video-worker
 ./scripts/prismctl.sh restart text-worker
+./scripts/prismctl.sh restart identity-worker
 ./scripts/prismctl.sh logs image-worker -f
 ./scripts/prismctl.sh logs video-worker -f
 # worker 是图片＋视频进程组别名，不包含文本 worker
 ./scripts/prismctl.sh restart worker
-# 默认 all，管理 API 和三个 worker
+# 默认 all，管理 API 和四个 worker
 ./scripts/prismctl.sh start
 ```
 
@@ -46,6 +48,6 @@ start、stop、restart、status、logs 均支持具体组件。管理脚本仅�
 
 ## 本地调试与验证
 
-README 提供三个终端命令；VS Code 的 Prism: API + Workers 同时调试 API 与三个消费者，也可单独启动对应配置。all（默认值）和 gpu 仅为旧启动方式保留，不会自动生成额外进程；新部署应显式指定 image、video、text。
+README 提供三个终端命令；VS Code 的 Prism: API + Workers 同时调试 API 与三个消费者，也可单独启动对应配置。all（默认值）和 gpu 仅为旧启动方式保留，不会自动生成额外进程；新部署应显式指定 image、video、text、identity。
 
 自动化验证在独立模拟数据库和 provider 上覆盖：不同 GPU 的图片在视频执行中完成、消费者类型隔离、同组互斥、暂停保留、安全排空、停止超时与重复启动。完整回归通过，1 项可选测试跳过；未为此次切换额外提交真实生成任务。

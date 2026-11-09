@@ -19,7 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 RUN = ROOT / 'run'
 LOGS = ROOT / 'logs'
 WORKER_CAPABILITIES = {'worker': 'gpu', 'text-worker': 'text',
-                       'image-worker': 'image', 'video-worker': 'video'}
+                       'image-worker': 'image', 'video-worker': 'video',
+                       'identity-worker': 'identity'}
 
 
 def components_for(component):
@@ -29,7 +30,7 @@ def components_for(component):
     if component == 'worker':
         return split
     if component == 'all':
-        return ['api', *split, 'text-worker']
+        return ['api', *split, 'text-worker', 'identity-worker']
     return [component]
 
 
@@ -144,7 +145,7 @@ def stop(component, timeout):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['start', 'restart', 'stop', 'status', 'logs'])
-    parser.add_argument('component', choices=['all', 'api', 'worker', 'text-worker', 'image-worker', 'video-worker'], default='all', nargs='?')
+    parser.add_argument('component', choices=['all', 'api', *WORKER_CAPABILITIES], default='all', nargs='?')
     parser.add_argument('--lines', type=int, default=100)
     parser.add_argument('--follow', '-f', action='store_true')
     parser.add_argument('--timeout', type=float, default=1200, help='Graceful worker shutdown timeout, seconds')

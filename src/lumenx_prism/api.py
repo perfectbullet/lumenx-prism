@@ -266,7 +266,7 @@ def submit_entity_job(payload: EntityExtractionRequest, response: Response,
 def list_jobs(response: Response, background_tasks:BackgroundTasks, limit: int = Query(20, ge=1, le=100),
               offset: int = Query(0, ge=0, le=10000),
               status: Literal['queued', 'running', 'succeeded', 'failed'] | None = None,
-              job_type: Literal['entity_extraction', 'image_generation','storyboard_generation','video_generation','video_assembly','image_polish','script_planning','work_breakdown','work_entities'] | None = Query(None, alias='type'),
+              job_type: Literal['entity_extraction', 'image_generation','storyboard_generation','video_generation','video_assembly','image_polish','script_planning','work_breakdown','work_entities','identity_detection'] | None = Query(None, alias='type'),
               draft_id: UUID | None = None, revision: int | None = Query(None,ge=1),
               work_id: UUID | None = None, edition_id: UUID | None = None, episode_id: str | None = None, episode_ids: str | None = None,
               asset_type: Literal['character','scene','prop','image'] | None = None, name_query: str | None = Query(None,max_length=100),
@@ -774,6 +774,21 @@ def upload_h3_reference(kind:Literal['audio','video'],response:Response,file:Upl
     content=file.file.read(LIMITS[kind]+1)
     response.headers['Cache-Control']='no-store'
     return config_operation(lambda:put_reference(media,content,kind))
+
+
+from .identity_detection import IdentityDetectionInput
+
+
+@app.get('/tools/identity-detection', include_in_schema=False)
+def identity_detection_page():
+    return console_page('identity-detection.html')
+
+
+@app.post('/v1/videos/identity-detection/jobs', status_code=202, dependencies=[Depends(require_service_auth)])
+def submit_identity_detection(payload: IdentityDetectionInput, response: Response,
+                              idempotency_key: str = Header(min_length=1, max_length=128),
+                              jobs=Depends(get_jobs), configs=Depends(get_model_configs), media=Depends(get_media)):
+    return production_submit('identity_detection', payload, idempotency_key, response, jobs, configs, media)
 
 
 # Work-owned asset library: manual imports do not require AI extraction or editions.

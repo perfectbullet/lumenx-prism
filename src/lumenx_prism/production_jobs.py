@@ -27,7 +27,15 @@ class ProductionJobs(ImageJobs):
         self.ensure_indexes();old=self.existing_for(kind,key,payload)
         if old:return old
         request=payload.model_dump(mode='json');config=None;refs=[];prompt='';workflow=None
-        if kind=='work_entities':
+        if kind=='identity_detection':
+            from .identity_detection import identity_config
+            config = identity_config(configs, payload.model_config_id)
+            refs = media.snapshot([payload.video_media_id, payload.reference_media_id])
+            if [ref['kind'] for ref in refs] != ['video', 'image']:
+                raise ConfigError('identity_media_kind_mismatch', 422)
+            if not 0 < refs[0].get('duration_seconds', 0) <= 16:
+                raise ConfigError('identity_video_duration_invalid', 422)
+        elif kind=='work_entities':
             from .work_assets import entities_prompt
             config=configs.resolve_entity_model();prompt=entities_prompt(payload)
         elif kind=='work_breakdown':

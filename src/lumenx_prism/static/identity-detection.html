@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>人物一致性检测 · LumenX Prism</title>
+  <link rel="stylesheet" href="/static/production.css">
+  <link rel="stylesheet" href="/static/tool-layout.css">
+  <link rel="stylesheet" href="/static/prompt-images.css">
+  <style>
+    #model { color-scheme: dark; }
+    #comparison { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+    #comparison video { display:block; width:100%; max-height:46vh; background:#111; }
+    #comparison figure { margin:0; min-width:0; }
+    #historyList { display:flex; flex-wrap:wrap; gap:6px; max-height:120px; overflow:auto; }
+    #status, #result { overflow-wrap:anywhere; }
+    @media(max-width:760px) { #comparison { grid-template-columns:1fr; } }
+  </style>
+  <script defer src="/static/request-utils.js"></script>
+  <script defer src="/static/identity-detection.js?v=8"></script>
+</head>
+<body>
+<div class="tool-shell">
+  <header class="page-header">
+    <div><div class="eyebrow">LUMENX PRISM</div><h1>人物一致性检测</h1></div>
+    <nav><a href="/tools/videos">视频制作台</a><a href="/tools/models">模型配置</a><a href="/docs">接口文档</a></nav>
+  </header>
+  <div class="prompt-columns">
+  <section class="prompt-panel">
+    <div class="panel-heading"><h2>01 输入与检测参数</h2></div>
+    <form id="detection"><div class="form-scroll">
+    <p>上传短分镜和角色参考图。参考图有多张脸时，自动综合位置和大小选脸。服务每秒采样一帧，输出疑似错脸、无脸和多脸区间供人工复核。</p>
+      <label>分镜视频（2～15 秒）<input id="video" type="file" accept="video/*"></label>
+      <p id="videoSource"></p>
+      <label>角色参考图<input id="reference" type="file" accept="image/png,image/jpeg,image/webp"></label>
+      <p id="referenceSource"></p>
+      <label>人脸检测模型
+        <select id="model" required><option value="">正在读取模型…</option></select>
+      </label>
+      <p id="modelStatus" role="status"></p>
+      <button id="reloadModels" type="button">刷新模型列表</button>
+      <label>匹配阈值<input id="threshold" type="number" min="0" max="1" step="0.01" value="0.4" required></label>
+      <label>Prism 服务令牌<input id="token" type="password" autocomplete="off"></label>
+    </div><footer><button id="submit" type="submit">提交检测</button></footer>
+    </form>
+  </section>
+  <section class="prompt-panel">
+    <div class="panel-heading"><h2>02 任务与对比结果</h2><div><button id="restoreInput" type="button" disabled>恢复原输入</button> <button id="refreshHistory" type="button">刷新历史</button></div></div>
+    <div class="history-box"><div id="historyList" aria-label="最近检测任务"></div><p id="historyStatus" role="status"></p></div>
+    <div class="result-scroll">
+    <p id="status" role="status">等待提交</p>
+    <form id="lookup">
+      <label>查看已有任务<input id="jobId" placeholder="输入检测任务 ID"></label>
+      <button type="submit">查看结果</button>
+    </form>
+    <div id="review" hidden>
+      <p id="summary"></p>
+      <p id="previewStatus" role="status"></p>
+      <div id="comparison">
+        <figure><figcaption>送检原片</figcaption><video id="preview" controls playsinline preload="metadata"></video></figure>
+        <figure><figcaption>离线标注视频</figcaption><video id="annotated" controls playsinline preload="metadata"></video></figure>
+      </div>
+      <p>绿色为达到阈值的最高分人脸，橙色为其他检测框。框按每秒采样结果生成，快动作时可能偏移。</p>
+      <button id="rerun" type="button" hidden>用原素材重新检测并生成标注视频</button>
+      <h3>待复核区间</h3>
+      <ul id="intervals"></ul>
+      <h3>逐秒抽样</h3>
+      <table>
+        <thead><tr><th scope="col">时间</th><th scope="col">检测结果</th><th scope="col">相似度</th></tr></thead>
+        <tbody id="samples"></tbody>
+      </table>
+    </div>
+    <details><summary>原始 JSON</summary>
+    <pre id="result" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></details>
+    </div>
+  </section>
+  </div>
+</div>
+</body>
+</html>
