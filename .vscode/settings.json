@@ -8,5 +8,12 @@
   "python.analysis.extraPaths": [
     "${workspaceFolder}/src"
   ],
-  "python.testing.unittestEnabled": false
+  "python.testing.unittestEnabled": false,
+  "python-envs.pythonProjects": [
+    {
+      "path": ".",
+      "envManager": "ms-python.python:conda",
+      "packageManager": "ms-python.python:conda"
+    }
+  ]
 }
