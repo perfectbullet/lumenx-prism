@@ -198,3 +198,11 @@ curl --fail-with-body -sS -F 'file=@reference.png' "$PRISM_BASE_URL/v1/media"
 支持单帧 PNG/JPEG/WEBP，单文件最大 32 MiB；上传同样遵循服务鉴权。参考图会参与推理，但不改变 raw 模式“不额外拼接提示词”的规则。
 
 实现依据：`src/lumenx_prism/api.py`、`image_schemas.py`、`image_jobs.py`、`image_prompts.py`、`media.py`。
+
+## 从作品素材库进入（2026-11-06）
+
+`/tools/prompt-images?work_id=<作品UUID>&library_variant=<外观UUID>` 会载入素材及原始生图提示词。优先用当前选图的SHA-256追溯实际成功raw生图任务；无原记录时明确以素材描述作为起点，不调用模型润色，也不叠加资产模板。
+
+新任务仍用 `prompt_mode=raw`、`asset_type=image`，通过已有 `source_context` 携带 work_id／asset_id／variant_id，不改变提示词含义。默认每次4张；候选回作品素材库选用。
+
+列表接口新增可选 `variant_id`，配合work_id过滤当前素材的提示词生图历史；不传时维持原有独立工具行为。可点击“取消素材关联”独立生成。历史“恢复原输入”保留其原有作品素材归属。参考图、已有选图与旧任务均不因新建任务而被自动替换。

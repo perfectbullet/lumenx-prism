@@ -376,3 +376,10 @@ cd /data/aigc/lumenx-prism
 ## H3 Standalone 三模式
 
 新增 `/tools/h3-t2v`、`/tools/h3-fl2va`、`/tools/h3-ref2va`。支持文生视频、首帧或首尾帧视频、图片/视频/音频多模态参考；参数由页面传入，任务、输入版本与素材保存到MongoDB及Prism本地媒体目录。旧 `h3-ref2va-v1` 保留Director模板兼容。参数、上传、模式隔离和接口见 [H3 Standalone API](docs/h3-standalone-api.md)。
+
+## 作品素材库
+
+`/tools/assets` 按作品管理人物、场景、道具及外观／视角。支持直接登记与上传既有图片、音频、视频，无需先运行实体提取或确认分集。参考选图保留原媒体和旧任务；可从卡片或详情进入提示词生图，沿用原始提示词生成新的同资产候选。
+
+- [素材库数据与接口](docs/prism-asset-management.md)
+- [完整剧本到分集制作的建议路径](docs/prism-production-path.md)

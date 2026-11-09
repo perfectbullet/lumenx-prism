@@ -70,10 +70,10 @@ async function loadImageHistory(){
  if(!scope){$('connect').disabled=false;$('historyPage').textContent='第 1 页';for(const b of $('historyKinds').children)b.textContent=({character:'人物',scene:'场景',prop:'道具'}[b.dataset.kind]||'全部')+'（0）';$('history').replaceChildren();$('historyScope').textContent='请选择作品和集';$('historyStatus').textContent='选择后显示该作品与所选集的图片任务。';$('connection').textContent='';return;}
  const scopeKey=JSON.stringify(scope);if(scopeKey!==historyScopeKey){historyScopeKey=scopeKey;historyOffset=0;}
  const picker=document.getElementById('workSource');const title=picker.querySelector('[aria-label="选择作品"]')?.selectedOptions[0]?.text||'当前作品';
- $('historyScope').textContent=title+' · '+scope.episodes.map(e=>'第 '+Number(e.slice(1))+' 集').join('、');
+ $('historyScope').textContent=(scope.title||title)+(scope.library?' · 作品素材':' · ')+scope.episodes.map(e=>'第 '+Number(e.slice(1))+' 集').join('、');
  $('connect').disabled=true;$('connection').textContent='正在读取历史…';
  try{
-  const query=new URLSearchParams({limit:30,offset:historyOffset,type:'image_generation',work_id:scope.work,edition_id:scope.edition,episode_ids:scope.episodes.join(','),name_query:$('historySearch').value.trim()});if(historyKind)query.set('asset_type',historyKind);
+  const query=new URLSearchParams({limit:30,offset:historyOffset,type:'image_generation',work_id:scope.work,name_query:$('historySearch').value.trim()});if(scope.edition)query.set('edition_id',scope.edition);if(scope.episodes.length)query.set('episode_ids',scope.episodes.join(','));if(historyKind)query.set('asset_type',historyKind);
   const data=await(await api('/v1/jobs?'+query)).json();if(sequence!==historySequence||JSON.stringify(window.PrismSelectedWork)!==scopeKey)return;
   savedToken($('token').value.trim());$('history').replaceChildren();
   const states={queued:'排队中',running:'处理中',succeeded:'成功',failed:'失败'},kinds={character:'人物',scene:'场景',prop:'道具',image:'图片'},types={full_body:'主体全身图',headshot:'头像',three_view:'三视图',reference_sheet:'完整角色参考卡',image:'单张图片'};
@@ -214,7 +214,7 @@ function restoreRequest(request){
  for(const id of ['width','height','seed'])$(id).value=request[id]??({width:1344,height:768,seed:0}[id]);
  $('batch').value=request.batch_size||1;
  references=(request.reference_media_ids||[]).map(id=>({id}));$('files').value='';refLabel();
- restoredModelConfigId=request.model_config_id||null;sourceContext={...(request.source_context||{})};pending=null;autoSize=false;
+ restoredModelConfigId=null;sourceContext={...(request.source_context||{})};pending=null;autoSize=false;
  const style=sampleCatalog.find(x=>x.id===sourceContext.style_sample_id);
  $('selectedStyle').textContent='风格：'+(style?.name||'历史输入');$('selectedSubject').textContent='样本：'+(request.name||'历史输入');
  document.querySelector('.editor-fields').scrollTop=0;updateGenerationHint();

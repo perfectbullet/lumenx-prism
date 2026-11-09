@@ -272,10 +272,10 @@ def list_jobs(response: Response, background_tasks:BackgroundTasks, limit: int =
               asset_type: Literal['character','scene','prop','image'] | None = None, name_query: str | None = Query(None,max_length=100),
               prompt_mode: Literal['asset','raw'] | None = None,
               video_mode:Literal['t2v','fl2va','ref2va','director_ref2va']|None=None,
-              scheduling_paused:bool | None=None,
+              scheduling_paused:bool | None=None, variant_id:UUID | None=None,
               jobs=Depends(get_jobs)):
     response.headers['Cache-Control'] = 'no-store'
-    rows=job_operation(lambda: jobs.list(limit, offset, status, job_type, draft_id, revision, work_id, edition_id, episode_id, episode_ids, asset_type, name_query, prompt_mode,scheduling_paused=scheduling_paused,video_mode=video_mode))
+    rows=job_operation(lambda: jobs.list(limit, offset, status, job_type, draft_id, revision, work_id, edition_id, episode_id, episode_ids, asset_type, name_query, prompt_mode,scheduling_paused=scheduling_paused,video_mode=video_mode,variant_id=variant_id))
     background_tasks.add_task(refresh_execution_times,jobs.collection.database,[j['id'] for j in rows['items'] if j['type'] in ('image_generation','video_generation')])
     return rows
 
@@ -774,3 +774,38 @@ def upload_h3_reference(kind:Literal['audio','video'],response:Response,file:Upl
     content=file.file.read(LIMITS[kind]+1)
     response.headers['Cache-Control']='no-store'
     return config_operation(lambda:put_reference(media,content,kind))
+
+
+# Work-owned asset library: manual imports do not require AI extraction or editions.
+from .asset_library import AssetLibrary, AssetCreate, AssetEdit, ReferenceImport, ReferenceSelect
+
+@app.get('/tools/assets', include_in_schema=False)
+def assets_page(): return console_page('assets.html')
+
+@app.get('/v1/works/{work_id}/asset-library', dependencies=[Depends(require_service_auth)])
+def asset_library_list(work_id: UUID, response: Response, kind: Literal['character','scene','prop'] | None = None,
+    q: str = Query('', max_length=200), grouped: bool = False, limit: int = Query(24, ge=1, le=100), offset: int = Query(0, ge=0, le=10000),
+    jobs=Depends(get_jobs), media=Depends(get_media)):
+    response.headers['Cache-Control']='no-store'
+    return job_operation(lambda:AssetLibrary(jobs.collection.database,media).list(work_id,kind=kind,q=q,limit=limit,offset=offset,grouped=grouped))
+
+@app.post('/v1/works/{work_id}/assets', status_code=201, dependencies=[Depends(require_service_auth)])
+def asset_library_create(work_id: UUID, payload: AssetCreate, idempotency_key: str = Header(min_length=1,max_length=128), jobs=Depends(get_jobs),media=Depends(get_media)):
+    return job_operation(lambda:AssetLibrary(jobs.collection.database,media).create(work_id,payload,idempotency_key))
+
+@app.get('/v1/works/{work_id}/assets/{variant_id}/library', dependencies=[Depends(require_service_auth)])
+def asset_library_detail(work_id: UUID, variant_id: UUID, response: Response, jobs=Depends(get_jobs),media=Depends(get_media)):
+    response.headers['Cache-Control']='no-store'
+    return job_operation(lambda:AssetLibrary(jobs.collection.database,media).detail(work_id,variant_id))
+
+@app.put('/v1/works/{work_id}/assets/{variant_id}/library', dependencies=[Depends(require_service_auth)])
+def asset_library_edit(work_id: UUID, variant_id: UUID, payload: AssetEdit, jobs=Depends(get_jobs),media=Depends(get_media)):
+    return job_operation(lambda:AssetLibrary(jobs.collection.database,media).edit(work_id,variant_id,payload))
+
+@app.post('/v1/works/{work_id}/assets/{variant_id}/references', dependencies=[Depends(require_service_auth)])
+def asset_library_attach(work_id: UUID, variant_id: UUID, payload: ReferenceImport, jobs=Depends(get_jobs),media=Depends(get_media)):
+    return job_operation(lambda:AssetLibrary(jobs.collection.database,media).attach(work_id,variant_id,payload))
+
+@app.put('/v1/works/{work_id}/assets/{variant_id}/references/selected', dependencies=[Depends(require_service_auth)])
+def asset_library_select(work_id: UUID, variant_id: UUID, payload: ReferenceSelect, jobs=Depends(get_jobs),media=Depends(get_media)):
+    return job_operation(lambda:AssetLibrary(jobs.collection.database,media).select(work_id,variant_id,payload))

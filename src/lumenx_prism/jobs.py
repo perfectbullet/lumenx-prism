@@ -74,7 +74,7 @@ class Jobs:
             raise ConfigError('job_not_found', 404)
         return self.public(row)
 
-    def list(self, limit, offset, status=None, job_type=None, draft_id=None, revision=None, work_id=None, edition_id=None, episode_id=None, episode_ids=None, asset_type=None, name_query=None, prompt_mode=None, gpu_history=False, scheduling_paused=None, video_mode=None):
+    def list(self, limit, offset, status=None, job_type=None, draft_id=None, revision=None, work_id=None, edition_id=None, episode_id=None, episode_ids=None, asset_type=None, name_query=None, prompt_mode=None, gpu_history=False, scheduling_paused=None, video_mode=None, variant_id=None):
         query = {'status': status} if status else {}
         if job_type: query['type'] = job_type
         if scheduling_paused is not None:query['scheduling_paused']=True if scheduling_paused else {'$ne':True}
@@ -101,6 +101,7 @@ class Jobs:
                 variants=list(self.collection.database.prism_work_variants.find({'work_id':str(work_id),'appearances':{'$in':[str(edition_id)+'/'+e for e in ids]}},{'_id':1}))
                 clauses.append({'request.source_context.variant_id':{'$in':[v['_id'] for v in variants]}})
             query.setdefault('$and',[]).append({'$or':clauses})
+        if variant_id:query['request.source_context.variant_id']=str(variant_id)
         if draft_id: query['request.draft_id']=str(draft_id)
         if revision is not None: query['request.revision']=revision
         if name_query:

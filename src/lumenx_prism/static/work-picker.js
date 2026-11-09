@@ -39,5 +39,5 @@ refresh.onclick=()=>run(async()=>{
  if(episode.value)await apply();
 });
 window.PrismSyncPicker=async context=>{for(let i=0;busy&&i<100;i++)await new Promise(r=>setTimeout(r,30));return run(async()=>{if(!context)return;work.value=context.work_id;await editions(context.edition_id);await episodes([context.episode_id]);hint.textContent='当前：'+work.selectedOptions[0]?.text+' · 第 '+Number(context.episode_id.slice(1))+' 集';});};
-run(async()=>{await works();const q=new URLSearchParams(location.search);if(q.get('work')){work.value=q.get('work');await editions(q.get('edition'));await episodes(q.get('episode')?[q.get('episode')]:[]);if(episode.value)await apply();}else await editions();});
+window.PrismWorkPickerReady=run(async()=>{await works();const q=new URLSearchParams(location.search);if(q.get('work')){work.value=q.get('work');await editions(q.get('edition'));await episodes(q.get('episode')?[q.get('episode')]:[]);if(episode.value)await apply();}else await editions();});
 })();

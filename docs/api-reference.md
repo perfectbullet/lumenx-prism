@@ -1,6 +1,6 @@
 # LumenX Prism 接口文档
 
-更新日期：**2026-11-04**。核对依据：当前 `src/lumenx_prism/api.py`、Pydantic请求模型与既有专题文档；包含已部署的H3 Standalone三模式和ComfyUI服务配置接口。本文件是统一入口；参数清单由当前OpenAPI与模型Schema生成，避免沿用旧文档中的能力限制。
+更新日期：**2026-11-06**。核对依据：当前 `src/lumenx_prism/api.py`、Pydantic请求模型与既有专题文档；包含已部署的H3 Standalone三模式和ComfyUI服务配置接口。本文件是统一入口；参数清单由当前OpenAPI与模型Schema生成，避免沿用旧文档中的能力限制。
 
 ## 目录
 
@@ -1023,6 +1023,23 @@ Prism调度、各ComfyUI实际队列、任务来源和显存。
 |---|---|---|---|---|
 | `sample_id` | path | 是 | string (uuid) | — |
 
+
+### 作品素材库（2026-11-06）
+
+页面：`/tools/assets`。无需先运行实体提取或确认分集。复用现有作品、资产、外观和媒体集合；作品素材导入不创建虚假的生图任务。
+
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| GET | `/v1/works/{work_id}/asset-library` | 作品素材分页，kind/q/limit/offset/grouped |
+| POST | `/v1/works/{work_id}/assets` | 手动登记资产／外观，必传Idempotency-Key |
+| GET / PUT | `/v1/works/{work_id}/assets/{variant_id}/library` | 详情／按revision编辑说明 |
+| POST | `/v1/works/{work_id}/assets/{variant_id}/references` | 绑定已上传media_id，带revision、role、label、source_label、select |
+| PUT | `/v1/works/{work_id}/assets/{variant_id}/references/selected` | 按revision改选当前图片 |
+
+素材详情增加 generation_input，提供原始raw提示词或明确的描述回退值及作品素材上下文；新任务从提示词生图提交。GET /v1/jobs新增可选variant_id，可与work_id联合筛选同一素材。
+
+图片、音视频沿用现有媒体上传接口；音视频仅作为参考保存，当前封面选图必须是图片。当前选图与原有图像流程兼容，旧任务快照不变。字段与约束见OpenAPI快照及[作品素材库说明](prism-asset-management.md)。
+
 <a id="schemas"></a>
 ## 5. 请求与嵌套数据结构
 
@@ -1803,6 +1820,7 @@ HTTP错误通常为`{"detail":{"code":"错误码"}}`；字段校验为422及deta
 | 页面路径 | 用途 |
 |---|---|
 | /tools/works | 作品库、原文与分集确认 |
+| /tools/assets | 作品素材库、上传导入、视角／服装及选图历史 |
 | /tools/scripts | 剧本制作规划 |
 | /tools/entities | 素材／实体提取与确认 |
 | /tools/images | 作品资产图像制作 |
