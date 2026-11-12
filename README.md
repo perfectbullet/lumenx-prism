@@ -1,8 +1,10 @@
 # LumenX Prism
 
-最新统一接口文档：[Prism API 接口文档](docs/api-reference.md)（2026-11-04）；机器定义：[OpenAPI 快照](docs/prism-openapi.json)。
+最新统一接口文档：[Prism API 接口文档](docs/api-reference.md)（2026-11-12）；机器定义：[OpenAPI 快照](docs/prism-openapi.json)。
 
-独立 AI 效果服务。当前能力：剧本实体提取，以及基于 ComfyUI 的角色、场景、道具图片异步生成。后续逐项扩展画风分析、分镜、提示词策略、视频增强与一致性评测，不代表这些能力已经实现。
+独立 AI 效果服务。已提供剧本与制作规划、作品素材、图片生成、H3 视频生成与合并，以及人物一致性检测和单人物校准候选。能力范围见 [产品接口概览](docs/prism-product-api.md)。
+
+人物一致性：[检测工作台](docs/identity-detection.md) → [校准使用与接口](docs/identity-calibration.md)。校准支持节选、更换参考脸、前后检测及人工选片；保留原视频，实际修复效果仍需人工验收。
 
 ## 项目边界
 
@@ -21,7 +23,7 @@ python -m pip install --index-url https://pypi.tuna.tsinghua.edu.cn/simple -r re
 python -m uvicorn lumenx_prism.api:app --app-dir src --env-file .env --host 127.0.0.1 --port 17178 --reload
 ```
 
-分别在三个终端启动独立 worker（API 进程不会自动启动 worker；完整管理说明见 [Worker 运行与维护](docs/worker-operations.md)）：
+分别在五个终端启动独立 worker（API 进程不会自动启动 worker；完整管理说明见 [Worker 运行与维护](docs/worker-operations.md)）：
 
 ```bash
 cd /home/zj/aigc/lumenx-prism
@@ -32,6 +34,10 @@ PYTHONPATH=src python -m lumenx_prism.worker --env-file .env --capabilities text
 PYTHONPATH=src python -m lumenx_prism.worker --env-file .env --capabilities image
 # 终端 3：全部视频生成（分镜视频及 T2V / FL2VA / Ref2VA）
 PYTHONPATH=src python -m lumenx_prism.worker --env-file .env --capabilities video
+# 终端 4：原片、片段和候选的人物一致性检测
+PYTHONPATH=src python -m lumenx_prism.worker --env-file .env --capabilities identity
+# 终端 5：节选、FaceFusion 校准与检测子任务编排
+PYTHONPATH=src python -m lumenx_prism.worker --env-file .env --capabilities calibration
 ```
 
 worker 默认每秒查队列，每进程同时执行一个任务。可运行多个 worker，MongoDB 原子领取保证同一任务只被一个有效持有者执行；图片任务使用资源组互斥及 ComfyUI 队列预检，尚无通用多 GPU 容量调度。Ctrl+C / SIGTERM 停止领取新任务，等待当前推理与结果保存后退出。不要为 worker 开启自动 reload。
@@ -45,7 +51,7 @@ worker 默认每秒查队列，每进程同时执行一个任务。可运行多�
 
 当前实体提取支持 **启用的文本模型 + `openai_chat` 协议**。保存后点击“用于实体提取”完成绑定。同步接口每次从数据库读取绑定及最新配置；异步任务提交时绑定配置 ID/版本，执行时重新从 MongoDB 读取凭据并检查版本和启用状态，不自动回退到其他模型。`base_url` 直接使用保存值（例如包含 `/v1` 或 `/compatible-mode/v1`），不会自动补路径。
 
-图片已接入下文的 ComfyUI 异步生成；语音和视频仍仅支持配置保存。
+图片与 H3 视频已接入 ComfyUI 异步生成；独立语音合成仍仅支持配置保存。人物检测使用 InsightFace，校准使用 FaceFusion；FaceFusion 配置 API key 必须留空。
 
 `model_comfigs` 保留该集合拼写，包含两类文档：
 
@@ -105,7 +111,7 @@ GET  /v1/jobs?limit=20&offset=0&status=queued
 
 提交时固化提示词和配置 ID/版本，不复制 API key。worker 在执行前读取该模型；配置被禁用、删除或版本变化时失败，版本变化错误码为 `model_config_changed`，不会调用新配置替代。切换用途绑定只影响后续新任务。上游错误和非法输出记为失败，不自动重试；结果写库暂时失败最多重试写入3次，绝不因此重做推理。持续写库失败最终按租约过期处理，无法承诺故障下结果必达或上游 exactly-once。
 
-旧 `POST /v1/scripts/extract-entities` 仍保留同步兼容行为和原响应结构；旧的 `entity_extraction_runs` 历史不迁移。新异步任务仅写 `ai_jobs`，不会重复写旧历史。此次没有修改或切换 LumenX 业务调用。图片 handler 和按资源组串行执行已加入；视频、分镜及通用多节点调度尚未实现。
+旧 `POST /v1/scripts/extract-entities` 仍保留同步兼容行为和原响应结构；旧的 `entity_extraction_runs` 历史不迁移。新异步任务仅写 `ai_jobs`，不会重复写旧历史。此次没有修改或切换 LumenX 业务调用。图片、H3 视频、分镜规划及人物一致性任务已由各自 worker 处理；通用多节点弹性调度尚未实现。
 
 ## HTTP 接口与接入
 

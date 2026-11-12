@@ -566,7 +566,8 @@
                     "script_planning",
                     "work_breakdown",
                     "work_entities",
-                    "identity_detection"
+                    "identity_detection",
+                    "identity_calibration"
                   ],
                   "type": "string"
                 },
@@ -4260,6 +4261,252 @@
         }
       }
     },
+    "/v1/videos/identity-detection/media": {
+      "post": {
+        "summary": "Upload Identity Video",
+        "description": "Upload a detection video; H3 generation references retain their own shorter limit.",
+        "operationId": "upload_identity_video_v1_videos_identity_detection_media_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_identity_video_v1_videos_identity_detection_media_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/videos/identity-detection/jobs": {
+      "post": {
+        "summary": "Submit Identity Detection",
+        "operationId": "submit_identity_detection_v1_videos_identity_detection_jobs_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentityDetectionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/videos/identity-calibration/jobs": {
+      "post": {
+        "summary": "Submit Identity Calibration",
+        "operationId": "submit_identity_calibration_v1_videos_identity_calibration_jobs_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalibrationInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/videos/identity-calibration/jobs/{job_id}/failure": {
+      "get": {
+        "summary": "Calibration Failure",
+        "operationId": "calibration_failure_v1_videos_identity_calibration_jobs__job_id__failure_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/videos/identity-calibration/jobs/{job_id}/choice": {
+      "put": {
+        "summary": "Choose Calibration",
+        "operationId": "choose_calibration_v1_videos_identity_calibration_jobs__job_id__choice_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CandidateChoice"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/works/{work_id}/asset-library": {
       "get": {
         "summary": "Asset Library List",
@@ -4589,60 +4836,6 @@
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/videos/identity-detection/jobs": {
-      "post": {
-        "summary": "Submit Identity Detection",
-        "operationId": "submit_identity_detection_v1_videos_identity_detection_jobs_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "idempotency-key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128,
-              "title": "Idempotency-Key"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/IdentityDetectionInput"
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
             "description": "Successful Response",
             "content": {
               "application/json": {
@@ -5117,6 +5310,20 @@
         ],
         "title": "Body_upload_h3_reference_v1_media_references__kind__post"
       },
+      "Body_upload_identity_video_v1_videos_identity_detection_media_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_identity_video_v1_videos_identity_detection_media_post"
+      },
       "Body_upload_image_v1_media_post": {
         "properties": {
           "file": {
@@ -5246,6 +5453,125 @@
         "type": "object",
         "title": "BreakdownOptions"
       },
+      "CalibrationInput": {
+        "properties": {
+          "source_detection_job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Source Detection Job Id"
+          },
+          "model_config_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Model Config Id"
+          },
+          "single_subject_confirmed": {
+            "type": "boolean",
+            "const": true,
+            "title": "Single Subject Confirmed"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Name",
+            "default": ""
+          },
+          "clip": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClipRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reference_media_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Media Id"
+          },
+          "reference_crop": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReferenceCrop"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pixel_boost": {
+            "type": "string",
+            "enum": [
+              "256x256",
+              "512x512"
+            ],
+            "title": "Pixel Boost",
+            "default": "512x512"
+          },
+          "enhance_face": {
+            "type": "boolean",
+            "title": "Enhance Face",
+            "default": false
+          },
+          "reference_frame_mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "manual"
+            ],
+            "title": "Reference Frame Mode",
+            "default": "auto"
+          },
+          "reference_frame_number": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Reference Frame Number",
+            "default": 0
+          },
+          "reference_face_distance": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Reference Face Distance",
+            "default": 0.3
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source_detection_job_id",
+          "model_config_id",
+          "single_subject_confirmed"
+        ],
+        "title": "CalibrationInput"
+      },
+      "CandidateChoice": {
+        "properties": {
+          "choice": {
+            "type": "string",
+            "enum": [
+              "original",
+              "candidate"
+            ],
+            "title": "Choice"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "choice"
+        ],
+        "title": "CandidateChoice"
+      },
       "CharacterCard": {
         "properties": {
           "name": {
@@ -5318,6 +5644,28 @@
           "immutable_traits"
         ],
         "title": "CharacterCard"
+      },
+      "ClipRange": {
+        "properties": {
+          "start_seconds": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Start Seconds"
+          },
+          "end_seconds": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "End Seconds"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start_seconds",
+          "end_seconds"
+        ],
+        "title": "ClipRange",
+        "description": "Seconds in the saved source video; both ends are explicit and finite."
       },
       "ComfyApiInput": {
         "properties": {
@@ -5464,6 +5812,39 @@
           "content"
         ],
         "title": "ConfirmEntities"
+      },
+      "CropBox": {
+        "properties": {
+          "x": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "X"
+          },
+          "y": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Y"
+          },
+          "width": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Width"
+          },
+          "height": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Height"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "title": "CropBox"
       },
       "Dialogue": {
         "properties": {
@@ -6471,6 +6852,16 @@
             "minimum": 0.0,
             "title": "Threshold",
             "default": 0.4
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IdentitySource"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -6481,6 +6872,96 @@
           "model_config_id"
         ],
         "title": "IdentityDetectionInput"
+      },
+      "IdentitySource": {
+        "properties": {
+          "origin": {
+            "type": "string",
+            "enum": [
+              "upload",
+              "h3"
+            ],
+            "title": "Origin",
+            "default": "upload"
+          },
+          "h3_job_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "H3 Job Id"
+          },
+          "input_revision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Revision"
+          },
+          "reference_media_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 9,
+            "title": "Reference Media Ids"
+          },
+          "original_reference_media_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Reference Media Id"
+          },
+          "picture_number": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture Number"
+          },
+          "character_name": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Character Name",
+            "default": ""
+          },
+          "crop_box": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CropBox"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "IdentitySource"
       },
       "ImagePolishInput": {
         "properties": {
@@ -6959,6 +7440,25 @@
           "content"
         ],
         "title": "PlanSave"
+      },
+      "ReferenceCrop": {
+        "properties": {
+          "original_media_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Original Media Id"
+          },
+          "box": {
+            "$ref": "#/components/schemas/CropBox"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "original_media_id",
+          "box"
+        ],
+        "title": "ReferenceCrop"
       },
       "ReferenceImport": {
         "properties": {

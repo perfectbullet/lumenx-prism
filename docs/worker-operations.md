@@ -1,6 +1,6 @@
 # Worker 运行与维护
 
-更新：2026-11-09。231 分别运行图片、视频、文本及人物一致性检测 worker。
+更新：2026-11-12。231 分别运行图片、视频、文本、人物一致性检测和校准 worker。
 
 ## 进程职责
 
@@ -10,7 +10,8 @@
 | image-worker | image | 图像制作台、提示词生图及批量子任务的图片生成 | logs/image-worker.log |
 | video-worker | video | 分镜视频、T2V、FL2VA、新旧 Ref2VA 视频生成 | logs/video-worker.log |
 | text-worker | text | 实体提取、作品分集、规划、润色、分镜、批量编排及 CPU 视频合并 | logs/text-worker.log |
-| identity-worker | identity | 人物一致性检测、InsightFace 调用与离线标注 MP4 | logs/identity-worker.log |
+| identity-worker | identity | 原片、片段和校准候选的人物一致性检测，InsightFace 调用与离线标注 MP4 | logs/identity-worker.log |
+| calibration-worker | calibration | 精确节选、重新检测子任务编排、FaceFusion 上传/查询、候选回收 | logs/calibration-worker.log |
 
 每个 worker 同时处理一个任务；不同 GPU 的图片和视频可并行。同类任务仍由各自消费者串行执行，当前不是通用 GPU 集群弹性调度。视频合并属于 CPU 工作，仍可能等待文本 worker 完成当前任务。
 
@@ -26,11 +27,13 @@
 ./scripts/prismctl.sh restart video-worker
 ./scripts/prismctl.sh restart text-worker
 ./scripts/prismctl.sh restart identity-worker
+./scripts/prismctl.sh restart calibration-worker
+./scripts/prismctl.sh logs calibration-worker -f
 ./scripts/prismctl.sh logs image-worker -f
 ./scripts/prismctl.sh logs video-worker -f
 # worker 是图片＋视频进程组别名，不包含文本 worker
 ./scripts/prismctl.sh restart worker
-# 默认 all，管理 API 和四个 worker
+# 默认 all，管理 API 和五个 worker
 ./scripts/prismctl.sh start
 ```
 
@@ -46,8 +49,20 @@ start、stop、restart、status、logs 均支持具体组件。管理脚本仅�
 - ComfyUI 外部任务不受 Prism 锁控制，仍依赖原生队列及显存预检。
 - API 与所有 worker 必须使用同一数据库和媒体目录；本地调试不要同时消费 231 队列却使用另一份本地媒体目录。
 
+## 校准服务排查
+
+校准父任务类型为 `identity_calibration`，原片／片段及候选检测子任务为 `identity_detection`。校准 worker 按持久化阶段分步执行，步骤间可重新入队；结合 `calibration_state.stage` 判断进度，不能只看 queued。API 受理后不等待整条链路完成。
+
+- 连接配置只读取 MongoDB `model_comfigs` 中的 FaceFusion 配置；无 API key，不发送 Authorization。该设置不改变 Prism 自身的服务令牌机制。
+- 两个 worker 必须都存活，使用同一数据库和媒体目录。只启动校准 worker，任务可能持续等待检测子任务。
+- FaceFusion 推理不受 Prism ComfyUI 暂停开关及资源组锁控制；其外部任务编号保存在父任务状态中。
+- 重启后继续已保存的外部任务和子任务。总等待超时不会自动取消 FaceFusion；先查询外部状态，避免重复新建。
+- 日志追加到 `logs/calibration-worker.log`；检测问题查看 `logs/identity-worker.log`，HTTP 提交问题查看 `logs/api.log`；外部推理日志在 FaceFusion 服务。
+
+当前没有校准任务取消或直接重试接口。停止进程是运维操作，不能当作取消外部推理。
+
 ## 本地调试与验证
 
-README 提供三个终端命令；VS Code 的 Prism: API + Workers 同时调试 API 与三个消费者，也可单独启动对应配置。all（默认值）和 gpu 仅为旧启动方式保留，不会自动生成额外进程；新部署应显式指定 image、video、text、identity。
+README 提供五个独立终端命令；当前 VS Code 的 Prism: API + Workers 调试 API 与图片、视频、文本三个消费者，检测和校准 worker 需另外启动。all（默认值）和 gpu 仅为旧启动方式保留，不会自动生成额外进程；新部署应显式指定 image、video、text、identity、calibration。
 
 自动化验证在独立模拟数据库和 provider 上覆盖：不同 GPU 的图片在视频执行中完成、消费者类型隔离、同组互斥、暂停保留、安全排空、停止超时与重复启动。完整回归通过，1 项可选测试跳过；未为此次切换额外提交真实生成任务。

@@ -1,6 +1,6 @@
 # LumenX Prism 接口文档
 
-更新日期：**2026-11-06**。核对依据：当前 `src/lumenx_prism/api.py`、Pydantic请求模型与既有专题文档；包含已部署的H3 Standalone三模式和ComfyUI服务配置接口。本文件是统一入口；参数清单由当前OpenAPI与模型Schema生成，避免沿用旧文档中的能力限制。
+更新日期：**2026-11-12**。核对依据：当前 `src/lumenx_prism/api.py`、Pydantic请求模型与既有专题文档；包含已部署的H3 Standalone三模式和ComfyUI服务配置接口。本文件是统一入口；参数清单由当前OpenAPI与模型Schema生成，避免沿用旧文档中的能力限制。
 
 ## 目录
 
@@ -26,7 +26,7 @@
 
 Prism为独立AI服务。LumenX经HTTP提交任务、查询状态并下载结果，负责正式项目、权限、正式资产与审批。Prism保存推理任务、输入快照、实验制作数据和媒体，不导入LumenX源码，不使用业务数据库。筛选作品或project_id不是权限校验。
 
-当前可执行：实体提取、分集和制作规划、图片描述润色、Qwen-Image2.1图片生成、分镜文本规划、H3 T2V／FL2VA／图片音频视频参考Ref2VA，以及同一镜头方案内的视频合并。模型配置可保存text/audio/image/video，并不表示任意模型或独立TTS均已实现。
+当前可执行：实体提取、分集和制作规划、图片描述润色、Qwen-Image2.1图片生成、分镜文本规划、H3 T2V／FL2VA／图片音频视频参考Ref2VA，同一镜头方案内的视频合并，以及人物一致性检测和单人物校准候选。模型配置可保存text/audio/image/video，并不表示任意模型或独立TTS均已实现。
 
 H3新独立模式使用Standalone标准节点链；按分镜生成和旧独立Ref2VA仍使用原Director模板。新模式实测覆盖T2V、仅首帧、首尾帧以及图片＋视频＋视频原声＋独立音频组合。页面地址`/tools/*`是操作界面，不是生成API。
 
@@ -1831,6 +1831,8 @@ HTTP错误通常为`{"detail":{"code":"错误码"}}`；字段校验为422及deta
 | /tools/h3-fl2va | Standalone首帧／首尾帧 |
 | /tools/h3-ref2va | Standalone图片／视频／音频参考 |
 | /tools/h3-ref2va-v1 | 旧Director图片参考视频 |
+| /tools/identity-detection | 人物一致性检测 |
+| /tools/identity-calibration | 单人物校准、节选与参考脸更换 |
 | /tools/merges | 同一镜头方案的视频合并 |
 | /tools/comfyui | GPU／ComfyUI任务管理 |
 | /tools/models | 模型配置与绑定 |
@@ -1846,6 +1848,9 @@ HTTP错误通常为`{"detail":{"code":"错误码"}}`；字段校验为422及deta
 - [作品实体和素材制作](work-production.md)
 - [图片描述润色](image-polish.md)
 - [ComfyUI任务管理](comfyui-control.md)
+- [人物一致性检测](identity-detection.md)
+- [人物一致性校准](identity-calibration.md)
+- [Worker 运行与维护](worker-operations.md)
 
 文档核对：本文件的接口清单应与同目录prism-openapi.json的HTTP路径和方法一一对应；快照未填写真实token、供应商密钥或数据库连接串。在线版本后续变化时，应以部署版本的/openapi.json与对应代码重新生成字段清单，并复核手写业务规则。
 
@@ -1853,6 +1858,30 @@ HTTP错误通常为`{"detail":{"code":"错误码"}}`；字段校验为422及deta
 
 测试页为 `/tools/identity-detection`。先用模型配置接口登记已运行的 InsightFace Server，配置 `kind=video`、`provider=insightface`、`protocol=custom_http`、服务 Base URL 和 InsightFace 服务 API key。测试页从下拉列表选择已启用的模型，供应商密钥保存在模型配置中。
 
-`POST /v1/videos/identity-detection/jobs` 返回 202，要求 `Idempotency-Key`。请求包含 `video_media_id`、`reference_media_id`、`model_config_id` 和可选 `threshold`（0～1，默认 0.4）。已有视频媒体支持最长 16 秒。测试页上传复用参考视频入口（2～15 秒），也可直接使用 H3 Ref2VA 已生成的视频。参考图有多张脸时，按 `center_largest` 选取面积减去两倍中心距离平方得分最高的一张。结果中的 `reference_selection` 记录检出数量和选中框。
+`POST /v1/videos/identity-detection/jobs` 返回 202，要求 `Idempotency-Key`。请求包含 `video_media_id`、`reference_media_id`、`model_config_id` 和可选 `threshold`（0～1，默认 0.4）。已有视频媒体支持最长 150 秒（标准化后的容器/音轨舍入允许 0.05 秒误差）。测试页手动上传使用独立 `POST /v1/videos/identity-detection/media`，请求为 multipart `file`，要求服务鉴权，视频 2～150 秒、最多 128 MB，返回 201 和媒体信息。标准化时保留整段时长，不截断为 15 秒；原 H3 参考视频入口仍保留 2～15 秒规则。也可直接使用 H3 Ref2VA 已生成的视频。参考图有多张脸时，按 `center_largest` 选取面积减去两倍中心距离平方得分最高的一张。结果中的 `reference_selection` 记录检出数量和选中框。
 
-由独立 identity-worker 每秒抽样一帧，通过 InsightFace `/v1/detect` 和 `/v1/compare` 判断。用 `GET /v1/jobs/{job_id}` 查询结果。`samples` 为抽样点和相似度，`anomaly_intervals` 为抽样估算区间，状态包括疑似错脸、无脸和多脸。多人样本逐张比对，只有达到阈值的最高分人脸标绿。成功结果的 `artifacts` 包含带框 MP4，页面并排展示送检原片和标注视频。框按采样时间生成，区间精度受采样间隔限制。此接口提供人物一致性校准流程的检测结果。
+由独立 identity-worker 每秒抽样一帧，通过 InsightFace `/v1/detect` 和 `/v1/compare` 判断。用 `GET /v1/jobs/{job_id}` 查询结果。`samples` 为抽样点和相似度，`anomaly_intervals` 为抽样估算区间，采样状态为 matched、suspected_mismatch、no_face 或 unscorable_face；多脸通过 face_boxes 逐张记录。多人样本逐张比对，只有达到阈值的最高分人脸标绿。成功结果的 `artifacts` 包含带框 MP4，页面并排展示送检原片和标注视频。框按采样时间生成，区间精度受采样间隔限制。此接口提供人物一致性校准流程的检测结果。
+
+
+## 人物一致性校准（第一版）
+
+页面 `/tools/identity-calibration`，先选择成功的检测任务，再确认处理范围和实际参考脸。创建任务仍只使用同一个异步接口：
+
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| POST | `/v1/videos/identity-calibration/jobs` | 创建校准候选任务，202，必需 Idempotency-Key |
+| GET | `/v1/jobs?type=identity_calibration` | 筛选分页历史 |
+| GET | `/v1/jobs/{id}` | 查询状态、阶段、原片/候选和前后检测 |
+| GET | `/v1/videos/identity-calibration/jobs/{id}/failure` | 只读诊断失败原因，识别历史任务的显存不足 |
+| PUT | `/v1/videos/identity-calibration/jobs/{id}/choice` | 保存 original/candidate 选择 |
+| POST | `/v1/media` | 上传新参考脸，multipart file，复用现有媒体接口 |
+
+必填 `source_detection_job_id`、`model_config_id`、`single_subject_confirmed=true`。可选 `clip={start_seconds,end_seconds}` 节选一个 2～150 秒连续片段，可选 `reference_media_id` 更换为已保存的单人参考脸（最多 20 MiB），裁剪时可加 `reference_crop={original_media_id,box}` 保存原图和像素范围。两者均不传则兼容旧整段请求；任一指定时重新检测实际处理视频，再进行 FaceFusion 校准。候选复核始终使用同一实际参考脸、检测模型版本及阈值。
+
+FaceFusion 配置来自 MongoDB `model_comfigs`，`kind=video`、`provider=facefusion`、`protocol=custom_http`；API key 留空，外部调用无鉴权。独立 calibration-worker 编排任务，identity-worker 处理检测子任务。队列间隙可能显示 queued，须结合 `calibration_state.stage` 查看进度；不受 ComfyUI 暂停控制。
+
+结果 `original_video_media_id` 在节选模式指原片节选，`source_video_media_id` 保留完整来源，`source_range` 保存原片起止时间。`baseline_detection_job_id` 指实际比较的原片/片段检测；`reference_media_id` 是实际使用的参考脸，`source_reference_media_id` 是源检测原图。选择候选只保存记录，不覆盖 H3 原片，不自动拼回完整视频。
+
+当前无校准重试和取消接口。等待超时不等于取消外部任务；恢复输入及刷新不会自动提交。人物脸部修复效果须人工验收，任务成功不代表身份校准已合格。
+
+字段、合并请求示例、错误及运维见 [校准说明](identity-calibration.md)，机器定义见 [OpenAPI 快照](prism-openapi.json)。
