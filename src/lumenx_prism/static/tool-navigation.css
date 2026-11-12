@@ -1,0 +1,10 @@
+/* Shared navigation is never clipped, truncated, or horizontally scrolled. */
+header.page-header:has(nav[data-prism-navigation]){flex-wrap:wrap;min-width:0}
+header.page-header nav[data-prism-navigation]{display:flex;flex:1 1 850px;min-width:0;max-width:100%;height:auto;max-height:none;overflow:visible;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px 13px;margin-left:auto;line-height:1.6}
+header.page-header nav[data-prism-navigation] a{display:inline-block;flex:none;white-space:nowrap;color:#83b2ff;font:11px/1.6 system-ui,"Microsoft Yahei",sans-serif;text-decoration:none;padding:2px 0}
+header.page-header nav[data-prism-navigation] a:hover{color:#c3d8ff}
+header.page-header nav[data-prism-navigation] a[aria-current="page"]{color:#fff;text-decoration:underline;text-underline-offset:5px}
+header.page-header nav[data-prism-navigation] a:focus-visible{outline:2px solid #83b2ff;outline-offset:3px}
+.prism-docs-header{box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0;padding:16px 24px;background:#0e131c;color:#e7eef9;font-family:system-ui,"Microsoft Yahei",sans-serif}
+.prism-docs-header>div{flex:none}.prism-docs-header h1{font-size:23px;line-height:1.4;margin:2px 0 0}.prism-docs-header .eyebrow{font-size:10px;letter-spacing:2px;color:#9fb7d7}
+@media(max-width:760px){header.page-header nav[data-prism-navigation]{flex-basis:100%;justify-content:flex-start;margin:0;gap:5px 12px}.prism-docs-header{align-items:flex-start;flex-direction:column;padding:12px}}

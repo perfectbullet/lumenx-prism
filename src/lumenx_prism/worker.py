@@ -23,7 +23,7 @@ class Worker:
         self.jobs, self.configs, self.adapter_factory = jobs, configs, adapter_factory
         self.lease_seconds = lease_seconds
         self.worker_id = f'{socket.gethostname()}:{os.getpid()}:{uuid4()}'
-        if capabilities not in ('all', 'text', 'gpu', 'image', 'video', 'identity'):
+        if capabilities not in ('all', 'text', 'gpu', 'image', 'video', 'identity', 'calibration'):
             raise ValueError(f'Unknown worker capabilities: {capabilities}')
         self.capabilities=capabilities
         self.handles_text = capabilities in ('all', 'text')
@@ -36,6 +36,8 @@ class Worker:
             if self.handles_text:
                 kinds.extend(['storyboard_generation', 'image_polish', 'script_planning',
                               'work_breakdown', 'work_entities', 'video_assembly'])
+            if capabilities in ('all', 'calibration'):
+                kinds.append('identity_calibration')
             if capabilities in ('all', 'identity'):
                 kinds.append('identity_detection')
             if capabilities in ('all', 'gpu', 'video'):
@@ -116,7 +118,7 @@ class Worker:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--env-file', default='.env')
-    parser.add_argument('--capabilities', choices=['all','text','gpu','image','video','identity'],default='all')
+    parser.add_argument('--capabilities', choices=['all','text','gpu','image','video','identity','calibration'],default='all')
     parser.add_argument('--poll-seconds', type=float, default=1)
     args = parser.parse_args()
     if args.poll_seconds <= 0:

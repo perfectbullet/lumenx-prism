@@ -20,7 +20,7 @@ RUN = ROOT / 'run'
 LOGS = ROOT / 'logs'
 WORKER_CAPABILITIES = {'worker': 'gpu', 'text-worker': 'text',
                        'image-worker': 'image', 'video-worker': 'video',
-                       'identity-worker': 'identity'}
+                       'identity-worker': 'identity', 'calibration-worker':'calibration'}
 
 
 def components_for(component):
@@ -30,7 +30,7 @@ def components_for(component):
     if component == 'worker':
         return split
     if component == 'all':
-        return ['api', *split, 'text-worker', 'identity-worker']
+        return ['api', *split, 'text-worker', 'identity-worker', 'calibration-worker']
     return [component]
 
 

@@ -1,5 +1,6 @@
 """Sample a Prism video and compare single faces through InsightFace REST."""
 import io
+import math
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,6 +13,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from .h3_reference_media import INPUT_OPTIONS
 from .model_configs import ConfigError
 from .video_media import put_video
+from .identity_source import IdentitySource
+
+
+# AAC/container rounding may add up to one video frame after normalization.
+MAX_IDENTITY_SECONDS = 150
+IDENTITY_DURATION_TOLERANCE = 0.05
 
 
 class IdentityDetectionInput(BaseModel):
@@ -20,6 +27,7 @@ class IdentityDetectionInput(BaseModel):
     reference_media_id: UUID
     model_config_id: UUID
     threshold: float = Field(default=0.4, ge=0, le=1)
+    source: IdentitySource | None = None
 
 
 def identity_config(configs, config_id):
@@ -45,8 +53,8 @@ def detect_identity(media, refs, request, config, job_id):
             subprocess.run(
                 ['ffmpeg', '-nostdin', '-v', 'error', *INPUT_OPTIONS, '-i', str(path),
                  '-map', '0:v:0', '-vf', 'fps=1:start_time=0:round=up,scale=960:960:force_original_aspect_ratio=decrease',
-                 '-frames:v', '16', str(root / '%03d.jpg')],
-                check=True, capture_output=True, timeout=60,
+                 '-frames:v', str(math.ceil(video['duration_seconds'])), str(root / '%03d.jpg')],
+                check=True, capture_output=True, timeout=max(60, math.ceil(video['duration_seconds'] * 2)),
             )
         except (OSError, subprocess.SubprocessError):
             raise ConfigError('identity_video_decode_failed', 422) from None
@@ -55,7 +63,7 @@ def detect_identity(media, refs, request, config, job_id):
             samples, reference_selection = _compare_frames(client, sorted(root.glob('*.jpg')), image, reference['mime_type'], request['threshold'])
 
         annotated = root / 'annotated.mp4'
-        _render_annotation(path, annotated, samples)
+        _render_annotation(path, annotated, samples, timeout_seconds=max(120, math.ceil(video['duration_seconds'] * 4)))
         artifact = put_video(media, annotated.read_bytes(), job_id, 'identity_annotation')
 
     return {
@@ -149,7 +157,7 @@ def _compare(client, reference, target, threshold):
     return float(result['similarity'])
 
 
-def _render_annotation(source, output, samples):
+def _render_annotation(source, output, samples, *, timeout_seconds=120):
     filters = []
     for sample in samples:
         timestamp = sample['timestamp_seconds']
@@ -173,11 +181,14 @@ def _render_annotation(source, output, samples):
     command = ['ffmpeg', '-nostdin', '-v', 'error', *INPUT_OPTIONS, '-i', str(source),
                '-map', '0:v:0', '-map', '0:a:0?']
     if filters:
-        command += ['-vf', ','.join(filters)]
+        # Long multi-person clips can exceed the OS per-argument size limit.
+        filter_file = output.with_suffix('.filters.txt')
+        filter_file.write_text(','.join(filters))
+        command += ['-filter_script:v', str(filter_file)]
     command += ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'fast', '-c:a', 'aac',
                 '-movflags', '+faststart', str(output)]
     try:
-        subprocess.run(command, check=True, capture_output=True, timeout=120)
+        subprocess.run(command, check=True, capture_output=True, timeout=timeout_seconds)
     except (OSError, subprocess.SubprocessError):
         raise ConfigError('identity_annotation_render_failed', 502) from None
 

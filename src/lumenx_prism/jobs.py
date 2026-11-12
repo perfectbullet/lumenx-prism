@@ -31,7 +31,7 @@ class Jobs:
         fields = ('type','schema_version','status','phase','created_at','started_at','finished_at',
                   'error_context','duration_ms','request','effective_prompt','prompt_sha256','model_config','provider',
                   'requested_model','result','error_code','actual_model','usage','text_preview','text_length',
-                  'waiting_reason','memory_wait','execution_timing','input_revision','pending_input_revision','retry_count','last_retry_at','retry_mode','attempt','worker_id','lease_until','negative_prompt','reference_snapshot','workflow_snapshot',
+                  'calibration_state','calibration_choice','waiting_reason','memory_wait','execution_timing','input_revision','pending_input_revision','retry_count','last_retry_at','retry_mode','attempt','worker_id','lease_until','negative_prompt','reference_snapshot','workflow_snapshot',
                   'prompt_mode','shot_id','board_title','scene_id','asset_type','generation_type','display_title','source_context','prompt_version','skill_revision','style_snapshot','scheduling_paused')
         return {'id':row['_id'], **{k:row[k] for k in fields if k in row}}
 
@@ -119,7 +119,7 @@ class Jobs:
                     .sort([('created_at', -1), ('_id', -1)]).skip(offset).limit(limit + 1))
         for row in rows:
             request=row.pop('request',{})
-            row['display_title']=request.get('name') or request.get('title') or request.get('shot',{}).get('title') or request.get('board',{}).get('title') or next((line.lstrip('# ').strip() for line in request.get('script','').splitlines() if line.strip()),'')[:100]
+            row['display_title']=request.get('name') or (request.get('source') or {}).get('character_name') or request.get('title') or request.get('shot',{}).get('title') or request.get('board',{}).get('title') or next((line.lstrip('# ').strip() for line in request.get('script','').splitlines() if line.strip()),'')[:100]
             row['prompt_mode']=request.get('prompt_mode','asset')
             row['asset_type']=request.get('asset_type')
             row['generation_type']=request.get('generation_type')

@@ -51,6 +51,13 @@ class ModelConfigInput(BaseModel):
             parameters=dict(self.parameters)
             if self.comfyui_api_config_id:parameters.setdefault('resource_group','instance-reference')
             VideoParameters.model_validate(parameters)
+        if self.provider == 'facefusion':
+            from .identity_calibration import FaceFusionParameters, MODELS
+            if self.kind != 'video' or self.protocol != 'custom_http' or self.model not in MODELS:
+                raise ValueError('FaceFusion requires video/custom_http and a supported model')
+            if self.api_key and self.api_key.get_secret_value():
+                raise ValueError('FaceFusion uses no authentication; leave API key empty')
+            FaceFusionParameters.model_validate(self.parameters)
         return self
 
 
@@ -118,9 +125,14 @@ class ModelConfigs:
         now = datetime.now(timezone.utc)
         key = payload.api_key.get_secret_value() if payload.api_key else ''
         if config_id:
+            optional_key = data['kind'] in ('image','video') and data['provider'] in ('comfyui','facefusion') and data['protocol']=='custom_http'
+            if not optional_key and not key and not self.get(config_id).get('api_key'):
+                raise ConfigError('model_api_key_required', 422)
             if payload.revision is None:
                 raise ConfigError('model_revision_required', 422)
-            if key:
+            if data['provider']=='facefusion':
+                data['api_key']=''
+            elif key:
                 data['api_key'] = key
             data['updated_at'] = now
             result = self.collection.update_one(
@@ -129,7 +141,7 @@ class ModelConfigs:
             if result.matched_count != 1:
                 raise ConfigError('model_revision_conflict', 409)
         else:
-            if not key and not (data['kind'] in ('image','video') and data['provider']=='comfyui' and data['protocol']=='custom_http'):
+            if not key and not (data['kind'] in ('image','video') and data['provider'] in ('comfyui','facefusion') and data['protocol']=='custom_http'):
                 raise ConfigError('model_api_key_required', 422)
             config_id = str(uuid4())
             data.update(_id=config_id, record_type='model', schema_version=1,

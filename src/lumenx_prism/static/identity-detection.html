@@ -7,17 +7,9 @@
   <link rel="stylesheet" href="/static/production.css">
   <link rel="stylesheet" href="/static/tool-layout.css">
   <link rel="stylesheet" href="/static/prompt-images.css">
-  <style>
-    #model { color-scheme: dark; }
-    #comparison { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
-    #comparison video { display:block; width:100%; max-height:46vh; background:#111; }
-    #comparison figure { margin:0; min-width:0; }
-    #historyList { display:flex; flex-wrap:wrap; gap:6px; max-height:120px; overflow:auto; }
-    #status, #result { overflow-wrap:anywhere; }
-    @media(max-width:760px) { #comparison { grid-template-columns:1fr; } }
-  </style>
+  <link rel="stylesheet" href="/static/identity-detection.css?v=1">
   <script defer src="/static/request-utils.js"></script>
-  <script defer src="/static/identity-detection.js?v=8"></script>
+  <script defer src="/static/identity-detection.js?v=13"></script>
 </head>
 <body>
 <div class="tool-shell">
@@ -27,35 +19,54 @@
   </header>
   <div class="prompt-columns">
   <section class="prompt-panel">
-    <div class="panel-heading"><h2>01 输入与检测参数</h2></div>
+    <div class="panel-heading"><h2>01 视频与目标人物</h2></div>
     <form id="detection"><div class="form-scroll">
-    <p>上传短分镜和角色参考图。参考图有多张脸时，自动综合位置和大小选脸。服务每秒采样一帧，输出疑似错脸、无脸和多脸区间供人工复核。</p>
-      <label>分镜视频（2～15 秒）<input id="video" type="file" accept="video/*"></label>
+    <p class="muted">先确认视频，再选目标人物参考脸。检测每秒抽样一次，结果供人工复核。</p>
+      <details id="sourcePicker"><summary>从 Ref2VA 成功任务选择视频</summary>
+        <div class="row"><input id="sourceSearch" placeholder="搜索任务名称" aria-label="搜索来源任务"><button id="sourceRefresh" type="button">搜索 / 刷新</button></div>
+        <label>来源任务<select id="sourceJob"><option value="">请选择任务</option></select></label>
+        <div class="row"><button id="sourcePrev" type="button">上一页</button><span id="sourcePage"></span><button id="sourceNext" type="button">下一页</button></div>
+        <p id="sourceStatus" role="status"></p></details>
+      <section id="linkedSource" hidden><h3>来源任务与原参考素材</h3><p id="linkedSourceStatus" role="status"></p><div id="sourceReferences"></div></section>
+      <label>或上传检测视频（2～150 秒，最多 128 MB）<input id="video" type="file" accept="video/*"></label>
       <p id="videoSource"></p>
-      <label>角色参考图<input id="reference" type="file" accept="image/png,image/jpeg,image/webp"></label>
+      <video id="inputVideo" controls playsinline preload="metadata" hidden></video>
+      <h3>目标人物参考脸</h3><label>人物标签（可选）<input id="characterName" maxlength="100" placeholder="便于后续校准与恢复"></label>
+      <label>上传人物参考图<input id="reference" type="file" accept="image/png,image/jpeg,image/webp"></label>
       <p id="referenceSource"></p>
+      <div id="cropEditor" hidden>
+        <p class="muted">在图片上拖动框选一张清晰人脸，保留额头、下巴和少量边缘。三栏参考卡请先裁脸。</p>
+        <canvas id="cropCanvas" aria-label="拖动选择目标人物人脸"></canvas>
+        <div class="row"><button id="applyCrop" type="button" disabled>使用框选人脸</button><button id="resetCrop" type="button">重置为原图</button></div>
+        <p id="cropStatus" role="status"></p><img id="referencePreview" alt="送检参考脸" hidden>
+      </div>
+      <details><summary>高级检测设置</summary>
       <label>人脸检测模型
         <select id="model" required><option value="">正在读取模型…</option></select>
       </label>
       <p id="modelStatus" role="status"></p>
       <button id="reloadModels" type="button">刷新模型列表</button>
       <label>匹配阈值<input id="threshold" type="number" min="0" max="1" step="0.01" value="0.4" required></label>
-      <label>Prism 服务令牌<input id="token" type="password" autocomplete="off"></label>
-    </div><footer><button id="submit" type="submit">提交检测</button></footer>
+      </details><details><summary>服务访问设置</summary><label>Prism 服务令牌<input id="token" type="password" autocomplete="off"></label></details>
+    </div><footer><button id="submit" type="submit">开始检测</button><p id="submissionStatus" role="status"></p><button id="viewSubmitted" type="button" hidden>查看刚提交的任务</button></footer>
     </form>
   </section>
   <section class="prompt-panel">
-    <div class="panel-heading"><h2>02 任务与对比结果</h2><div><button id="restoreInput" type="button" disabled>恢复原输入</button> <button id="refreshHistory" type="button">刷新历史</button></div></div>
-    <div class="history-box"><div id="historyList" aria-label="最近检测任务"></div><p id="historyStatus" role="status"></p></div>
+    <div class="panel-heading"><h2>02 检测任务与结果</h2><div><button id="restoreInput" type="button" disabled>恢复原输入</button> <button id="refreshCurrent" type="button" disabled>刷新当前任务</button> <button id="refreshHistory" type="button">刷新历史</button></div></div>
+    <div class="history-box">
+      <div class="row"><label>任务状态<select id="historyFilter"><option value="">全部状态</option><option value="queued">排队中</option><option value="running">处理中</option><option value="succeeded">成功</option><option value="failed">失败</option></select></label></div>
+      <div id="historyList" aria-label="检测任务历史"></div>
+      <div class="row pages"><span id="historyStatus" role="status"></span><button id="historyPrev" type="button">上一页</button><button id="historyNext" type="button">下一页</button></div></div>
     <div class="result-scroll">
-    <p id="status" role="status">等待提交</p>
-    <form id="lookup">
+    <p id="status" role="status">请选择视频和参考人物后开始检测。</p>
+    <details><summary>按检测任务编号查找</summary><form id="lookup">
       <label>查看已有任务<input id="jobId" placeholder="输入检测任务 ID"></label>
       <button type="submit">查看结果</button>
-    </form>
+    </form></details>
     <div id="review" hidden>
-      <p id="summary"></p>
-      <p id="previewStatus" role="status"></p>
+      <p id="summary"></p><p><a id="calibrationLink" hidden>使用本次素材生成校准候选 →</a></p>
+      <p id="previewStatus" role="status"></p><button id="retryVideos" type="button" hidden>重试加载视频</button>
+      <button id="syncPlay" type="button">同步播放 / 暂停</button>
       <div id="comparison">
         <figure><figcaption>送检原片</figcaption><video id="preview" controls playsinline preload="metadata"></video></figure>
         <figure><figcaption>离线标注视频</figcaption><video id="annotated" controls playsinline preload="metadata"></video></figure>
@@ -64,11 +75,11 @@
       <button id="rerun" type="button" hidden>用原素材重新检测并生成标注视频</button>
       <h3>待复核区间</h3>
       <ul id="intervals"></ul>
-      <h3>逐秒抽样</h3>
+      <details><summary>逐秒采样明细</summary>
       <table>
         <thead><tr><th scope="col">时间</th><th scope="col">检测结果</th><th scope="col">相似度</th></tr></thead>
         <tbody id="samples"></tbody>
-      </table>
+      </table></details>
     </div>
     <details><summary>原始 JSON</summary>
     <pre id="result" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></details>

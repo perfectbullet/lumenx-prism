@@ -65,6 +65,18 @@ class ProductionWorker:
         try:
             if job.get('completed_result'):
                 result=job['completed_result']
+            elif job['type']=='identity_calibration':
+                from .identity_calibration import calibration_step, FaceFusionParameters
+                try:
+                    result = calibration_step(self.jobs, self.configs, self.media, job, save)
+                except (httpx.TransportError, httpx.HTTPStatusError):
+                    result = None
+                    save(waiting_reason='facefusion_connection_retry')
+                if result is None:
+                    params = FaceFusionParameters.model_validate(job['model_config']['parameters'])
+                    self.jobs.defer(job, reason=job.get('waiting_reason') or 'calibration_background', retry_seconds=params.poll_seconds)
+                    deferred=True
+                    return True
             elif job['type']=='identity_detection':
                 from .identity_detection import detect_identity, identity_config
                 config = identity_config(self.configs, job['model_config']['id'])
@@ -174,6 +186,8 @@ class ProductionWorker:
             save(completed_result=result,phase='finalizing')
         except ConfigError as exc:
             error=exc.code
+            if job['type']=='identity_calibration' and exc.details is not None:
+                save(error_context=exc.details)
             if error=='video_gpu_memory_not_released' and job['type']=='video_generation' and (job.get('execution') or {}).get('state') not in ('submitting','submitted'):
                 memory=getattr(adapter,'memory_status',None)
                 self.jobs.defer(job,reason='insufficient_vram',retry_seconds=params.memory_check_seconds,memory=memory if isinstance(memory,dict) else None)

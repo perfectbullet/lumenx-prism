@@ -17,6 +17,11 @@ class ProductionJobs(ImageJobs):
     def digest(kind,payload):
         data=payload.model_dump(mode='json')
         if data.get('work_context') is None:data.pop('work_context',None)
+        if kind=='identity_detection' and data.get('source') is None:data.pop('source',None)
+        if kind=='identity_calibration':
+            for optional in ('clip','reference_media_id','reference_crop'):
+                if data.get(optional) is None:data.pop(optional,None)
+        if kind=='identity_calibration' and data.get('reference_frame_mode')=='auto':data.pop('reference_frame_mode',None)
         if kind=='video_assembly' and data.get('selection_mode')=='selected':data.pop('selection_mode',None)
         return hashlib.sha256(json.dumps({'type':kind,'input':data},sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     def existing_for(self,kind,key,payload):
@@ -27,13 +32,18 @@ class ProductionJobs(ImageJobs):
         self.ensure_indexes();old=self.existing_for(kind,key,payload)
         if old:return old
         request=payload.model_dump(mode='json');config=None;refs=[];prompt='';workflow=None
-        if kind=='identity_detection':
-            from .identity_detection import identity_config
+        if kind=='identity_calibration':
+            from .identity_calibration import prepare_calibration
+            config, refs = prepare_calibration(self, payload, configs, media)
+        elif kind=='identity_detection':
+            from .identity_detection import identity_config, MAX_IDENTITY_SECONDS, IDENTITY_DURATION_TOLERANCE
             config = identity_config(configs, payload.model_config_id)
+            from .identity_source import validate_identity_source
+            validate_identity_source(self.collection.database, payload, media)
             refs = media.snapshot([payload.video_media_id, payload.reference_media_id])
             if [ref['kind'] for ref in refs] != ['video', 'image']:
                 raise ConfigError('identity_media_kind_mismatch', 422)
-            if not 0 < refs[0].get('duration_seconds', 0) <= 16:
+            if not 0 < refs[0].get('duration_seconds', 0) <= MAX_IDENTITY_SECONDS + IDENTITY_DURATION_TOLERANCE:
                 raise ConfigError('identity_video_duration_invalid', 422)
         elif kind=='work_entities':
             from .work_assets import entities_prompt

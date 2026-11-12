@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const endpoint='/v1/model-configs';let comfyServices=[];
-function syncComfyConnection(){const valid=$('provider').value.trim()==='comfyui'&&['image','video'].includes($('kind').value);if(!valid)$('comfyApi').value='';const server=comfyServices.find(s=>s.id===$('comfyApi').value);$('baseUrl').required=!server;$('baseUrl').readOnly=!!server;$('apiKey').disabled=!!server;if(server)$('baseUrl').value=server.base_url;}
+function syncComfyConnection(){const valid=$('provider').value.trim()==='comfyui'&&['image','video'].includes($('kind').value);if(!valid)$('comfyApi').value='';const server=comfyServices.find(s=>s.id===$('comfyApi').value);$('baseUrl').required=!server;$('baseUrl').readOnly=!!server;$('apiKey').disabled=!!server||$('provider').value.trim()==='facefusion';if($('provider').value.trim()==='facefusion')$('apiKey').value='';if(server)$('baseUrl').value=server.base_url;}
 const labels={text:'文本',speech:'语音',image:'图像',video:'视频'};
 const errors={unauthorized:'服务 token 无效，请重新填写。',model_revision_conflict:'配置已被其他操作修改，请重新打开该模型后编辑。',model_revision_required:'缺少配置版本，请重新打开该模型。',model_api_key_required:'新增模型需要 API key。',model_config_incompatible:'实体提取只能使用文本 + Chat Completions 模型。',image_model_incompatible:'图像生成需使用 comfyui + custom_http 配置。',model_config_disabled:'请先启用该模型。',model_config_unavailable:'模型配置库读写失败，请检查 MongoDB 连接。',model_database_not_configured:'尚未配置 MongoDB 连接。',history_configuration_error:'MongoDB 配置无效。',model_config_not_found:'该模型不存在。'};
 let editing=null, busy=false, offset=0, sequence=0;
@@ -29,7 +29,7 @@ async function load(){
    const selected=row.id===data.entity_extraction_id;
    const card=el('article','',`model-card${selected?' current':''}`);
    const badges=el('div','','badges');badges.append(el('span',labels[row.kind]||row.kind,'tag'),el('span',row.enabled?'启用':'停用',`tag ${row.enabled?'ok':'error'}`));if(selected)badges.append(el('span','实体提取当前模型','tag ok'));
-   card.append(badges,el('h3',row.name),el('code',`${row.provider} / ${row.model}`),el('p',`${row.protocol} · v${row.revision} · ${row.api_key_set?'API key 已配置':row.provider==='comfyui'?'本地服务 · 无需 API key':'缺少 API key'}`),el('p',comfyServices.find(s=>s.id===row.comfyui_api_config_id)?.base_url||row.base_url||''));if(row.notes)card.append(el('p',row.notes));
+   card.append(badges,el('h3',row.name),el('code',`${row.provider} / ${row.model}`),el('p',`${row.protocol} · v${row.revision} · ${row.api_key_set?'API key 已配置':['comfyui','facefusion'].includes(row.provider)?'本地服务 · 无需 API key':'缺少 API key'}`),el('p',comfyServices.find(s=>s.id===row.comfyui_api_config_id)?.base_url||row.base_url||''));if(row.notes)card.append(el('p',row.notes));
    const actions=el('div','','actions');const edit=el('button','编辑','ghost');edit.onclick=()=>open(row.id);actions.append(edit);
    if(row.kind==='text'&&row.protocol==='openai_chat'&&row.enabled){const bind=el('button',selected?'已用于实体提取':'用于实体提取',selected?'ghost':'primary');bind.disabled=selected;bind.onclick=()=>bindModel(row.id);actions.append(bind);}
    if(row.kind==='image'&&row.provider==='comfyui'&&row.enabled){const b=el('button',row.id===data.image_generation_id?'当前图像模型':'用于图像生成','primary');b.disabled=row.id===data.image_generation_id;b.onclick=async()=>{try{await api(`${endpoint}/${row.id}/image-generation`,{method:'PUT'});await load();}catch(e){message(e.message);}};actions.append(b);}
@@ -43,17 +43,17 @@ async function load(){
 }
 async function open(id){
  if(busy)return;lock(true);message();
- try{const row=await api(`${endpoint}/${id}`);editing=row;for(const field of ['name','kind','provider','protocol','model','notes'])$(field).value=row[field]||'';$('comfyApi').value=row.comfyui_api_config_id||'';$('baseUrl').value=row.base_url||'';syncComfyConnection();$('apiKey').value='';$('enabled').checked=row.enabled;$('capabilities').value=(row.capabilities||[]).join(', ');$('parameters').value=JSON.stringify(row.parameters||{},null,2);$('formTitle').textContent=`编辑 · ${row.name}`;$('revision').textContent=`版本 ${row.revision}`;$('keyState').textContent=row.api_key_set?'已保存 API key；留空保留，填写新值则替换。':'尚未配置 API key。';document.querySelector('.model-editor .panel-scroll')?.scrollTo({top:0,behavior:'smooth'});}
+ try{const row=await api(`${endpoint}/${id}`);editing=row;for(const field of ['name','kind','provider','protocol','model','notes'])$(field).value=row[field]||'';$('comfyApi').value=row.comfyui_api_config_id||'';$('baseUrl').value=row.base_url||'';syncComfyConnection();$('apiKey').value='';$('enabled').checked=row.enabled;$('capabilities').value=(row.capabilities||[]).join(', ');$('parameters').value=JSON.stringify(row.parameters||{},null,2);$('formTitle').textContent=`编辑 · ${row.name}`;$('revision').textContent=`版本 ${row.revision}`;$('keyState').textContent=row.provider==='facefusion'?'FaceFusion 无鉴权，不需要 API key。':row.api_key_set?'已保存 API key；留空保留，填写新值则替换。':'尚未配置 API key。';document.querySelector('.model-editor .panel-scroll')?.scrollTo({top:0,behavior:'smooth'});}
  catch(error){message(error.message);}finally{lock(false);}
 }
 async function bindModel(id){if(busy)return;lock(true);message();try{await api(`${endpoint}/${id}/entity-extraction`,{method:'PUT'});message('实体提取绑定已更新，下一次请求即生效。');}catch(error){message(error.message);}finally{lock(false);await load();}}
 $('modelForm').onsubmit=async event=>{
  event.preventDefault();if(busy)return;
  let parameters;try{parameters=JSON.parse($('parameters').value||'{}');if(!parameters||Array.isArray(parameters)||typeof parameters!=='object')throw Error();}catch{message('调用参数必须是合法 JSON 对象。');return;}
- if(!editing&&!$('apiKey').value.trim()&&!($('provider').value.trim()==='comfyui'&&['image','video'].includes($('kind').value)&&$('protocol').value==='custom_http')){message('新增模型需要填写 API key。');return;}
+ if(!editing&&!$('apiKey').value.trim()&&!(['comfyui','facefusion'].includes($('provider').value.trim())&&['image','video'].includes($('kind').value)&&$('protocol').value==='custom_http')){message('新增模型需要填写 API key。');return;}
  const payload={name:$('name').value.trim(),kind:$('kind').value,provider:$('provider').value.trim(),protocol:$('protocol').value,model:$('model').value.trim(),base_url:$('comfyApi').value?null:$('baseUrl').value.trim(),comfyui_api_config_id:$('comfyApi').value||null,api_key:$('comfyApi').value?null:$('apiKey').value.trim()||null,enabled:$('enabled').checked,capabilities:$('capabilities').value.split(/[,，]/).map(s=>s.trim()).filter(Boolean),parameters,notes:$('notes').value,revision:editing?.revision||null};
  lock(true);message();
- try{const row=await api(editing?`${endpoint}/${editing.id}`:endpoint,{method:editing?'PUT':'POST',body:JSON.stringify(payload)});editing=row;$('apiKey').value='';$('revision').textContent=`版本 ${row.revision}`;$('formTitle').textContent=`编辑 · ${row.name}`;$('keyState').textContent='已保存 API key；留空保留，填写新值则替换。';message('配置已保存。首次使用时，在列表中点击“用于实体提取”。');offset=0;}
+ try{const row=await api(editing?`${endpoint}/${editing.id}`:endpoint,{method:editing?'PUT':'POST',body:JSON.stringify(payload)});editing=row;$('apiKey').value='';$('revision').textContent=`版本 ${row.revision}`;$('formTitle').textContent=`编辑 · ${row.name}`;$('keyState').textContent=row.provider==='facefusion'?'FaceFusion 无鉴权，无需 API key。':'已保存配置；API key 留空保留。';message(row.provider==='facefusion'?'配置已保存，可到人物一致性校准页选择。':'配置已保存。');offset=0;}
  catch(error){message(error.message);}finally{lock(false);await load();}
 };
 $('kind').onchange=()=>{$('protocol').value={text:'openai_chat',speech:'openai_audio',image:'openai_images',video:'custom_http'}[$('kind').value];syncComfyConnection();};

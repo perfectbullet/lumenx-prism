@@ -12,6 +12,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
+from fastapi.openapi.docs import get_swagger_ui_html
+
+from .tool_navigation import with_tool_navigation
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from .history import MongoHistory
@@ -22,7 +25,7 @@ from .extraction import EntityExtractionError, EntityExtractor
 from .llm_adapter import LLMAdapter
 from .schemas import EntityExtractionRequest, EntityExtractionResult
 
-app = FastAPI(title='LumenX Prism', version='0.1.0')
+app = FastAPI(title='LumenX Prism', version='0.1.0', docs_url=None)
 @app.exception_handler(RequestValidationError)
 async def safe_config_validation(request: Request, exc: RequestValidationError):
     if request.url.path.startswith(('/v1/model-configs','/v1/comfyui-api-configs')):
@@ -43,15 +46,22 @@ def service_auth_enabled():
 
 
 def console_page(filename):
+    html = with_tool_navigation((static / filename).read_text(encoding='utf-8'))
     if service_auth_enabled():
-        return FileResponse(static / filename, headers={'Cache-Control': 'no-store'})
-    html = (static / filename).read_text(encoding='utf-8')
+        return HTMLResponse(html, headers={'Cache-Control': 'no-store'})
     # Keep the inputs in the DOM for existing console scripts, but hide the token controls.
     html = html.replace('</head>', '<style>label:has(#token),div:has(>label[for="token"]){display:none!important}</style>'
                         '<script>try{sessionStorage.removeItem("prism.images.serviceToken")}catch{}</script></head>')
     html = html.replace('令牌仅保留在当前页面内存中。', '当前开发环境已关闭接口鉴权。')
     html = html.replace('服务 token 沿用 Prism 鉴权', '当前开发环境已关闭接口鉴权')
     return HTMLResponse(html, headers={'Cache-Control': 'no-store'})
+
+
+@app.get('/docs', include_in_schema=False)
+def api_docs_page():
+    response = get_swagger_ui_html(openapi_url=app.openapi_url, title='LumenX Prism · 接口文档')
+    return HTMLResponse(with_tool_navigation(response.body.decode('utf-8'), swagger=True, active_path='/docs'),
+                        headers={'Cache-Control': 'no-store'})
 
 
 @app.get('/', include_in_schema=False)
@@ -266,7 +276,7 @@ def submit_entity_job(payload: EntityExtractionRequest, response: Response,
 def list_jobs(response: Response, background_tasks:BackgroundTasks, limit: int = Query(20, ge=1, le=100),
               offset: int = Query(0, ge=0, le=10000),
               status: Literal['queued', 'running', 'succeeded', 'failed'] | None = None,
-              job_type: Literal['entity_extraction', 'image_generation','storyboard_generation','video_generation','video_assembly','image_polish','script_planning','work_breakdown','work_entities','identity_detection'] | None = Query(None, alias='type'),
+              job_type: Literal['entity_extraction', 'image_generation','storyboard_generation','video_generation','video_assembly','image_polish','script_planning','work_breakdown','work_entities','identity_detection','identity_calibration'] | None = Query(None, alias='type'),
               draft_id: UUID | None = None, revision: int | None = Query(None,ge=1),
               work_id: UUID | None = None, edition_id: UUID | None = None, episode_id: str | None = None, episode_ids: str | None = None,
               asset_type: Literal['character','scene','prop','image'] | None = None, name_query: str | None = Query(None,max_length=100),
@@ -784,11 +794,53 @@ def identity_detection_page():
     return console_page('identity-detection.html')
 
 
+@app.post('/v1/videos/identity-detection/media', status_code=201, dependencies=[Depends(require_service_auth)])
+def upload_identity_video(file: UploadFile = File(...), media=Depends(get_media)):
+    """Upload a detection video; H3 generation references retain their own shorter limit."""
+    from .h3_reference_media import put_reference, LIMITS
+    from .identity_detection import MAX_IDENTITY_SECONDS
+    content = file.file.read(LIMITS['video'] + 1)
+    return config_operation(lambda: put_reference(media, content, 'video', video_max_seconds=MAX_IDENTITY_SECONDS))
+
+
 @app.post('/v1/videos/identity-detection/jobs', status_code=202, dependencies=[Depends(require_service_auth)])
 def submit_identity_detection(payload: IdentityDetectionInput, response: Response,
                               idempotency_key: str = Header(min_length=1, max_length=128),
                               jobs=Depends(get_jobs), configs=Depends(get_model_configs), media=Depends(get_media)):
     return production_submit('identity_detection', payload, idempotency_key, response, jobs, configs, media)
+
+
+# Calibration candidates remain separate from the H3 source and require explicit selection.
+from .identity_calibration import CalibrationInput, CandidateChoice
+
+@app.get('/tools/identity-calibration', include_in_schema=False)
+def identity_calibration_page():
+    return console_page('identity-calibration.html')
+
+@app.post('/v1/videos/identity-calibration/jobs', status_code=202, dependencies=[Depends(require_service_auth)])
+def submit_identity_calibration(payload: CalibrationInput, response: Response,
+                                idempotency_key: str = Header(min_length=1, max_length=128),
+                                jobs=Depends(get_jobs), configs=Depends(get_model_configs), media=Depends(get_media)):
+    return production_submit('identity_calibration', payload, idempotency_key, response, jobs, configs, media)
+
+@app.get('/v1/videos/identity-calibration/jobs/{job_id}/failure', dependencies=[Depends(require_service_auth)])
+def calibration_failure(job_id: UUID, jobs=Depends(get_jobs), configs=Depends(get_model_configs)):
+    from .identity_calibration import diagnose_failure
+    return config_operation(lambda: diagnose_failure(jobs, configs, job_id))
+
+@app.put('/v1/videos/identity-calibration/jobs/{job_id}/choice', dependencies=[Depends(require_service_auth)])
+def choose_calibration(job_id: UUID, payload: CandidateChoice, jobs=Depends(get_jobs)):
+    from .jobs import utcnow
+    row = job_operation(lambda: jobs.get(str(job_id)))
+    if row['type'] != 'identity_calibration' or row['status'] != 'succeeded':
+        raise HTTPException(409, detail={'code':'calibration_candidate_not_ready'})
+    media_id = row['result']['original_video_media_id'] if payload.choice == 'original' else row['result']['artifacts'][0]['id']
+    choice = {'choice':payload.choice, 'media_id':media_id, 'selected_at':utcnow()}
+    changed = jobs.collection.update_one({'_id':str(job_id), 'type':'identity_calibration', 'status':'succeeded'},
+                                        {'$set':{'calibration_choice':choice}})
+    if not changed.matched_count:
+        raise HTTPException(409, detail={'code':'calibration_candidate_not_ready'})
+    return job_operation(lambda: jobs.get(str(job_id)))
 
 
 # Work-owned asset library: manual imports do not require AI extraction or editions.
