@@ -62,3 +62,17 @@ def test_raw_prompt_job_roundtrip_and_history_isolation(setup,monkeypatch):
             assert client.get('/v1/jobs?type=image_generation').json()['total']==2
             assert client.get('/v1/jobs?prompt_mode=invalid').status_code==422
     finally:app.dependency_overrides.clear()
+
+
+def test_raw_prompt_reference_is_uploaded_and_preserved(setup,monkeypatch):
+    jobs,configs,media,_,adapter=setup
+    reference=media.put(png())
+    request=ImageRequest(prompt_mode='raw',prompt='保持参考图构图，转换为赛璐璐风格',reference_media_ids=[reference['id']])
+    row=jobs.submit_image(request,'raw-reference',configs.resolve_image_model(),media)
+    ImageWorker(jobs,configs,media,'raw-reference-test',adapter_factory=lambda _:adapter).run_once()
+    result=jobs.get(row['id'])
+    assert result['status']=='succeeded'
+    assert result['request']['reference_media_ids']==[reference['id']]
+    assert result['reference_snapshot'][0]['id']==reference['id']
+    adapter.preflight.assert_called_once_with(True)
+    adapter.upload.assert_called_once()
