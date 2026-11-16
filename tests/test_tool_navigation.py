@@ -11,6 +11,7 @@ EXPECTED = [
     ('/tools/works', '作品库'), ('/tools/assets', '作品素材库'),
     ('/tools/scripts', '剧本制作规划'), ('/tools/entities', '素材提取'),
     ('/tools/images', '图像制作台'), ('/tools/prompt-images', '提示词生图'),
+    ('/tools/video-frames', '视频抽帧'),
     ('/tools/storyboards', '分镜制作台'), ('/tools/videos', '视频制作台'),
     ('/tools/h3-t2v', 'T2V'), ('/tools/h3-fl2va', 'FL2VA'),
     ('/tools/h3-ref2va', 'Ref2VA'), ('/tools/h3-ref2va-v1', 'Ref2VA 旧版'),

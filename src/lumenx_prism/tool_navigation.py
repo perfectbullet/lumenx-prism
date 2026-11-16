@@ -10,6 +10,7 @@ TOOL_LINKS = (
     ('/tools/entities', '素材提取'),
     ('/tools/images', '图像制作台'),
     ('/tools/prompt-images', '提示词生图'),
+    ('/tools/video-frames', '视频抽帧'),
     ('/tools/storyboards', '分镜制作台'),
     ('/tools/videos', '视频制作台'),
     ('/tools/h3-t2v', 'T2V'),

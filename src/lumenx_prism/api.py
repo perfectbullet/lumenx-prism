@@ -876,3 +876,24 @@ def asset_library_attach(work_id: UUID, variant_id: UUID, payload: ReferenceImpo
 @app.put('/v1/works/{work_id}/assets/{variant_id}/references/selected', dependencies=[Depends(require_service_auth)])
 def asset_library_select(work_id: UUID, variant_id: UUID, payload: ReferenceSelect, jobs=Depends(get_jobs),media=Depends(get_media)):
     return job_operation(lambda:AssetLibrary(jobs.collection.database,media).select(work_id,variant_id,payload))
+
+# Independent developer utility: no generation job or business asset mutations.
+from .video_frames import FrameRequest
+
+@app.get('/tools/video-frames', include_in_schema=False)
+def video_frames_page():
+    return console_page('video-frames.html')
+
+@app.post('/v1/video-frames/media', status_code=201, dependencies=[Depends(require_service_auth)])
+def upload_frame_video(response: Response, file: UploadFile=File(...), media=Depends(get_media)):
+    from .video_frames import upload_video
+    from .h3_reference_media import LIMITS
+    content=file.file.read(LIMITS['video']+1)
+    response.headers['Cache-Control']='no-store'
+    return config_operation(lambda:upload_video(media,content))
+
+@app.post('/v1/video-frames/extract', status_code=201, dependencies=[Depends(require_service_auth)])
+def extract_video_frame(payload: FrameRequest, response: Response, media=Depends(get_media)):
+    from .video_frames import extract_frame
+    response.headers['Cache-Control']='no-store'
+    return config_operation(lambda:extract_frame(media,payload))
