@@ -890,7 +890,7 @@ def upload_frame_video(response: Response, file: UploadFile=File(...), media=Dep
     from .h3_reference_media import LIMITS
     content=file.file.read(LIMITS['video']+1)
     response.headers['Cache-Control']='no-store'
-    return config_operation(lambda:upload_video(media,content))
+    return config_operation(lambda:upload_video(media,content,file.filename))
 
 @app.post('/v1/video-frames/extract', status_code=201, dependencies=[Depends(require_service_auth)])
 def extract_video_frame(payload: FrameRequest, response: Response, media=Depends(get_media)):
@@ -912,3 +912,39 @@ def archive_gpu_job(job_id:UUID,jobs=Depends(get_jobs)):
 @app.post('/v1/gpu/jobs/archive',dependencies=[Depends(require_service_auth)])
 def archive_gpu_jobs(payload:ArchiveGPUJobsRequest,jobs=Depends(get_jobs)):
     return job_operation(lambda:GPUControl(jobs.collection.database).archive_jobs(payload.job_ids))
+
+
+from .video_split import ContextRequest, PreviewRequest, VideoToolRequest, VideoToolJobs
+
+@app.get('/v1/video-tools/videos', dependencies=[Depends(require_service_auth)])
+def video_tool_sources(response:Response, q:str=Query('',max_length=200),
+                       source:Literal['upload','video_generation','video_assembly','identity_detection','identity_calibration','video_split']|None=None,
+                       limit:int=Query(20,ge=1,le=100), offset:int=Query(0,ge=0,le=10000), media=Depends(get_media)):
+    from .video_split import list_videos
+    response.headers['Cache-Control']='no-store'
+    return config_operation(lambda:list_videos(media,q,source,limit,offset))
+
+@app.post('/v1/video-tools/jobs', status_code=202, dependencies=[Depends(require_service_auth)])
+def submit_video_tool_job(payload:VideoToolRequest,response:Response,
+                          idempotency_key:str=Header(min_length=1,max_length=128),media=Depends(get_media)):
+    response.headers['Cache-Control']='no-store'
+    result=config_operation(lambda:VideoToolJobs(media).submit(payload,idempotency_key))
+    response.headers['Location']='/v1/video-tools/jobs/'+result['id']
+    return result
+
+@app.get('/v1/video-tools/jobs/{job_id}', dependencies=[Depends(require_service_auth)])
+def video_tool_job(job_id:UUID,response:Response,media=Depends(get_media)):
+    response.headers['Cache-Control']='no-store'
+    return config_operation(lambda:VideoToolJobs(media).get(job_id))
+
+@app.post('/v1/video-tools/context', dependencies=[Depends(require_service_auth)])
+def video_tool_context(payload:ContextRequest,response:Response,media=Depends(get_media)):
+    from .video_split import context
+    response.headers['Cache-Control']='no-store'
+    return config_operation(lambda:context(media,payload))
+
+@app.post('/v1/video-tools/previews', dependencies=[Depends(require_service_auth)])
+def video_tool_previews(payload:PreviewRequest,response:Response,media=Depends(get_media)):
+    from .video_split import previews
+    response.headers['Cache-Control']='no-store'
+    return config_operation(lambda:previews(media,payload))

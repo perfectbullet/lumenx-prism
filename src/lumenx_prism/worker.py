@@ -51,6 +51,9 @@ class Worker:
         self.jobs.recover_expired()
         self.jobs.mirror_attempts()
         if self.media is not None and self.handles_text:
+            from .video_split import VideoToolJobs
+            if VideoToolJobs(self.media).run_once():
+                return True
             from .work_assets import advance_batches
             advance_batches(self.jobs.collection.database,self.configs,self.media)
         job = self.jobs.claim(self.worker_id, self.lease_seconds) if self.handles_text else None

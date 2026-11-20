@@ -1,1 +1,40 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>视频抽帧 · Prism</title><link rel="stylesheet" href="/static/production.css"><link rel="stylesheet" href="/static/tool-layout.css"><script defer src="/static/video-frames.js?v=20261113-2"></script><style>main{max-width:1100px;margin:auto;padding:20px}.frame-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:24px}video,#framePreview{width:100%;max-height:65vh;object-fit:contain;background:#090b12}.controls{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}input[type=range]{width:100%}button,a.download{padding:10px}#status{white-space:pre-wrap}</style></head><body><div class="tool-shell"><header class="page-header"><div><h1>视频抽帧</h1><p>独立开发测试工具 · 不创建生成任务</p></div><nav></nav></header><main><details><summary>服务访问设置</summary><label>服务令牌<input id="token" type="password" autocomplete="off"></label></details><label>上传视频（MP4 / MOV / WebM，最多128 MiB、120秒）<input id="file" type="file" accept="video/mp4,video/quicktime,video/webm"></label><p id="metadata"></p><div class="frame-grid"><section><h2>01 预览与选帧</h2><video id="video" controls preload="metadata"></video><input id="timeline" type="range" min="0" max="0" value="0" disabled aria-label="选择帧号"><div class="controls"><button id="previous" disabled>上一帧</button><label>帧号（从0开始）<input id="index" type="number" min="0" step="1" value="0" disabled></label><button id="next" disabled>下一帧</button><button id="extract" disabled>精确抽取</button></div><p>预览定位按平均帧率估算；后端按帧号解码，右侧结果及时间戳为准。不会自动裁剪视频或触发生图。</p></section><section><h2>02 抽帧结果</h2><img id="framePreview" hidden alt="精确抽取的原始视频帧"><p id="frameMeta"></p><a id="download" hidden download>下载 PNG</a><p>下载后可手动上传至提示词生图页，此工具不自动传递图片。</p></section></div><p id="status" role="status" aria-live="polite">请选择视频。</p></main></div></body></html>
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>视频抽帧与切分 · Prism</title><link rel="stylesheet" href="/static/production.css"><link rel="stylesheet" href="/static/tool-layout.css"><link rel="stylesheet" href="/static/video-frames.css?v=20261119-compact1"><script defer src="/static/request-utils.js"></script><script defer src="/static/video-frames.js?v=20261119-compact1"></script></head>
+<body><div class="tool-shell"><header class="page-header"><div><h1>视频抽帧与切分</h1><p>选择原片 · 检查镜头边界 · 精确导出</p></div><nav></nav></header>
+<main><details id="accessSettings"><summary>服务访问设置</summary><label>服务令牌<input id="token" type="password" autocomplete="off"></label></details>
+<section class="panel source-panel">
+  <div class="source-toolbar"><h2>01 选择视频</h2>
+    <div class="controls"><button id="browse">选择 Prism 视频</button><button id="upload">上传视频</button><input id="file" type="file" accept="video/mp4,video/quicktime,video/webm" aria-label="上传本地视频" hidden><button id="resume" hidden>恢复上次任务</button></div>
+    <details class="source-limits"><summary>格式与大小限制</summary><p class="muted">上传支持 MP4 / MOV / WebM，最多128 MiB、120秒。已有视频直接引用，不需重新上传；切分工具最多支持12分钟、20000帧、1 GiB。</p></details>
+  </div><p id="metadata"></p>
+</section>
+<div class="frame-grid">
+  <section class="panel preview-panel">
+    <div class="panel-heading-row"><h2>02 原片预览与逐帧定位</h2><span class="muted">帧号从0开始</span></div>
+    <div class="media-stage"><video id="video" controls preload="metadata"></video></div>
+    <input id="timeline" type="range" min="0" max="0" value="0" disabled aria-label="选择帧号"><div id="cutMarkers" class="markers" aria-label="切点时间轴"></div>
+    <div class="controls frame-controls">
+      <div class="frame-stepper"><button id="previous" disabled>上一帧</button><label>帧号<input id="index" type="number" min="0" step="1" value="0" disabled></label><button id="next" disabled>下一帧</button></div>
+      <div class="frame-actions"><button id="extract" disabled>精确抽取</button><button id="addCut" disabled>添加切点</button><button id="replaceCut" disabled>更新所选切点</button></div>
+    </div>
+    <p id="selectedCut" class="selection-hint">未选择切点 · 点击时间轴编号或切点标题进行选择。</p>
+    <p class="muted preview-note">浏览器画面仅供预览，精确抽帧与切分以实际解码帧号为准。</p>
+  </section>
+  <section id="frameResult" class="panel result-panel is-empty">
+    <div class="panel-heading-row"><h2>抽帧结果</h2><span id="frameState" class="muted">尚未抽帧</span></div>
+    <div class="media-stage"><p id="frameEmpty">选定一帧，点击「精确抽取」后在此查看。</p><button id="zoomFrame" class="frame-zoom" aria-label="放大抽帧结果" hidden><img id="framePreview" hidden alt="精确抽取的原始视频帧"></button></div>
+    <div class="result-caption"><p id="frameMeta"></p><a id="download" hidden download>下载 PNG</a></div>
+    <p id="frameHint" class="muted" hidden>结果保留至下次抽取，点击图片可放大。</p>
+  </section>
+</div>
+<section class="panel">
+  <div class="detection-toolbar"><h2>03 检测与检查切点</h2><div class="controls"><label>检测阈值<input id="threshold" type="number" min="0.01" max="1" step="0.01" value="0.28"></label><label>最短片段（秒）<input id="minSegment" type="number" min="0" max="30" step="0.1" value="0.3"></label><button id="detect" disabled>自动检测切点</button></div></div>
+  <p class="muted">阈值越小越敏感。切点可手动调整，切点帧属于下一片段。</p><div id="cuts" class="cut-list"></div>
+</section>
+<section class="panel"><h2>04 确认片段并导出</h2><p id="segmentSummary">选择视频后可查看片段清单。</p><div id="segments" class="segment-grid"></div><div class="controls"><button id="export" disabled>精确切分并导出全部片段</button></div><p class="muted">重新编码为 MP4，保留对应原音轨；不改变原视频。后台执行，刷新后可恢复查询。</p><div id="exports" class="segment-grid"></div><div id="bundle"></div></section>
+<p id="status" role="status" aria-live="polite">请选择已有视频或上传。</p>
+</main></div>
+<dialog id="library"><div class="dialog-header"><h2>选择 Prism 视频</h2><button id="closeLibrary">关闭</button></div><form id="searchForm" class="controls"><label>名称或任务／媒体编号<input id="search" type="search" placeholder="输入名称或完整任务编号"></label><label>来源<select id="source"><option value="">全部视频</option><option value="video_generation">视频生成（H3 各模式／分镜）</option><option value="video_assembly">合成视频</option><option value="identity_detection">检测结果</option><option value="identity_calibration">校准候选</option><option value="upload">上传视频／素材</option><option value="video_split">切分片段</option></select></label><button type="submit">查询</button></form><p id="libraryStatus" role="status"></p><div id="libraryRows"></div><div class="controls"><button id="libraryPrev">上一页</button><span id="libraryPage"></span><button id="libraryNext">下一页</button></div></dialog>
+<dialog id="contextDialog"><div class="dialog-header"><h2 id="contextTitle">检查切点</h2><button id="closeContext">关闭</button></div><div class="controls"><label>切点前后帧数<select id="radius"><option value="3">前后各3帧</option><option value="12">前后各12帧</option></select></label><button id="contextPrevious">切点前移一帧</button><button id="contextNext">切点后移一帧</button><button id="backToVideo">回原片播放／逐帧定位</button></div><p>点击图片放大；点击“设为切点”将对应帧作为下一片段的第一帧。</p><p id="contextStatus" role="status"></p><div id="contextFrames" class="context-grid"></div></dialog>
+<dialog id="imageDialog"><button id="closeImage">关闭原图</button><img id="largeImage" alt="放大查看视频帧"></dialog>
+</body></html>

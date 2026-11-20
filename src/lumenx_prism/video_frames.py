@@ -23,7 +23,7 @@ class FrameRequest(BaseModel):
     frame_index: int = Field(ge=0, le=20000, strict=True)
 
 
-def upload_video(media, content):
+def upload_video(media, content, filename=None):
     if not content or len(content)>LIMITS['video']:
         raise ConfigError('media_size_invalid',413)
     media.root.mkdir(parents=True,exist_ok=True)
@@ -46,7 +46,8 @@ def upload_video(media, content):
             row={'_id':id,'id':id,'kind':'video','mime_type':mime,'size_bytes':len(content),
                  'sha256':hashlib.sha256(content).hexdigest(),'relative_path':str(relative),'created_at':utcnow(),
                  'width':stream['width'],'height':stream['height'],'fps':stream['avg_frame_rate'],
-                 'duration_seconds':duration,'frame_count':count,'frame_tool_original':True}
+                 'duration_seconds':duration,'frame_count':count,'frame_tool_original':True,
+                 'original_filename':str(filename or '上传视频')[:200]}
             media.collection.insert_one(row)
             return media.public(row)|{'frame_count':count,'download_url':f'/v1/media/{id}/download'}
     except ConfigError:raise
@@ -56,9 +57,13 @@ def upload_video(media, content):
 
 def extract_frame(media, request):
     row,path=media.get(str(request.video_media_id))
-    if row['kind']!='video' or not row.get('frame_tool_original'):
+    if row['kind']!='video':
         raise ConfigError('frame_tool_video_required',422)
-    if request.frame_index>=row['frame_count']:
+    from .video_split import inspect
+    count = row.get('frame_count')
+    if count is None:
+        count = inspect(media, row['id'])['frame_count']
+    if request.frame_index>=count:
         raise ConfigError('frame_index_out_of_range',422)
     try:
         with tempfile.TemporaryDirectory(prefix='frame-extract-',dir=media.root) as tmp:

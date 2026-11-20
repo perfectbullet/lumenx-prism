@@ -389,3 +389,7 @@ cd /data/aigc/lumenx-prism
 
 - [素材库数据与接口](docs/prism-asset-management.md)
 - [完整剧本到分集制作的建议路径](docs/prism-production-path.md)
+
+## 视频抽帧与精确切分
+
+`/tools/video-frames`支持从Prism已有视频中选择或本地上传，自动检测镜头切点、检查前后各3／12帧、人工逐帧调整，确认后后台精确切分并保留对应原音轨。结果支持逐段预览、MP4及ZIP下载。CPU任务由现有text worker处理；更新时重启API和text worker。详见[视频工具说明](docs/video-frames.md)；前端对接见[视频抽帧与切分 API](docs/2026-11-19-video-frames-api.md)。
