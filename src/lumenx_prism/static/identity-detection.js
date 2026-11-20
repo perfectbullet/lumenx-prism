@@ -1,5 +1,8 @@
 const field = id => document.getElementById(id);
 const statusLine = field('status');
+let multiRoles = [], editingMultiRole;
+let inputRestoreSequence = 0, inputRestoring = false;
+const isMulti = () => field('multiMode').checked;
 // Same-origin session storage is shared with H3 pages; URL parameters never contain tokens.
 try { field('token').value = sessionStorage.getItem('prism.images.serviceToken') || ''; } catch {}
 field('token').addEventListener('change', () => {
@@ -90,6 +93,8 @@ const labels = {
   matched: '匹配',
   suspected_mismatch: '疑似错脸',
   no_face: '未检测到人脸',
+  unknown: '未知或角色未可靠检出',
+  ambiguous: '身份有歧义',
   multiple_faces: '检测到多张脸',
   unscorable_face: '检测到脸，无法比对',
 };
@@ -126,22 +131,37 @@ function updateInputSources() {
 updateInputSources();
 
 field('video').addEventListener('change', () => {
+  clearMultiRoles();
   inputSource=undefined;
   videoMediaId = undefined; pendingSubmission = undefined; updateInputSources();
   const file = field('video').files[0];
   if (file) previewBlob(field('inputVideo'), file);
 });
 field('reference').addEventListener('change', async () => {
+  if (isMulti()) {
+    for (const file of field('reference').files) await addMultiRole({blob:file});
+    field('reference').value='';
+    return;
+  }
   if(inputSource)delete inputSource.picture_number;
   referenceMediaId = undefined; pendingSubmission = undefined; updateInputSources();
   const file = field('reference').files[0];
   if (file) await editReference(file);
 });
 
-field('restoreInput').addEventListener('click', () => {
+field('restoreInput').addEventListener('click', async () => {
   if (pageBusy || !selectedRequest) return;
   deepLinkPending=false; ++sourceDetailSequence; sourceLoading=false; field('linkedSource').hidden=true;
-  const input = selectedRequest;
+  const input = structuredClone(selectedRequest);
+  const savedResult = reviewJob?.result ? structuredClone(reviewJob.result) : undefined;
+  clearMultiRoles();
+  const restoreSequence=inputRestoreSequence;
+  const isCurrent=()=>restoreSequence===inputRestoreSequence;
+  inputRestoring=true;sourceLoading=true;field('restoreInput').disabled=true;
+  statusLine.textContent='正在恢复视频、角色原图和实际参考脸…';
+  try {
+  field('multiMode').checked=Boolean(input.characters); updateMultiMode();
+  if(input.characters){await restoreMultiInput(input,savedResult,isCurrent);return;}
   pendingSubmission = undefined;
   videoMediaId = input.video_media_id;
   referenceMediaId = input.reference_media_id;
@@ -155,11 +175,17 @@ field('restoreInput').addEventListener('click', () => {
   model.value = restoredModelId;
   if (!model.value) field('modelStatus').textContent = '原模型当前不可用，请重新选择。';
   updateInputSources();
-  refreshInputs().catch(error => { statusLine.textContent = error.message; });
-  statusLine.textContent = '已恢复原输入，可替换素材或调整参数后提交新任务。';
+  await refreshInputs(isCurrent);
+  if(isCurrent())statusLine.textContent = '已恢复原输入，可替换素材或调整参数后提交新任务。';
+  } catch(error) {
+    if(isCurrent())statusLine.textContent='恢复输入失败：'+error.message;
+  } finally {
+    if(isCurrent()){inputRestoring=false;sourceLoading=false;field('restoreInput').disabled=pageBusy||!selectedRequest;}
+  }
 });
 
 function clearReview() {
+  field('characterResults').replaceChildren();
   reviewJob = undefined;
   selectedRequest = undefined;
   field('restoreInput').disabled = true;
@@ -180,6 +206,7 @@ let mediaSequence = 0;
 let mediaController;
 function stopMedia() {++mediaSequence;mediaController?.abort();}
 function beginView(id) {
+  cancelInputRestore();
   ++viewSequence;clearTimeout(pollTimer);viewController?.abort();stopMedia();
   viewController = new AbortController();activeJobId=id;
   field('refreshCurrent').disabled=!id;
@@ -258,13 +285,15 @@ loadHistory();
 
 function showJob(job, sequence) {
   selectedRequest = job.request;
-  field('restoreInput').disabled = pageBusy || !selectedRequest;
+  field('restoreInput').disabled = pageBusy || inputRestoring || !selectedRequest;
   statusLine.textContent = (taskLabels[job.status] ?? job.status) + ' · 任务编号：' + job.id;
   field('result').textContent = JSON.stringify(job.result ?? {error_code: job.error_code}, null, 2);
   if (referenceErrors[job.error_code]) statusLine.textContent += ' · ' + referenceErrors[job.error_code];
-  field('calibrationLink').hidden=job.status!=='succeeded';
+  field('calibrationLink').hidden=job.status!=='succeeded'||Boolean(job.request?.characters);
   field('calibrationLink').href='/tools/identity-calibration?source_detection_job_id='+encodeURIComponent(job.id);
   if (!job.result?.samples) return;
+  if(Array.isArray(job.result.characters)){showMultiResult(job,sequence);return;}
+  if(job.request?.characters){field('summary').textContent='多人检测报告格式不完整，请查看原始 JSON。';return;}
 
   const {samples, anomaly_intervals: intervals, sample_interval_seconds: cadence} = job.result;
   const noFace = samples.filter(sample => sample.status === 'no_face').length;
@@ -316,7 +345,7 @@ function setBusy(busy) {
     }
   }
   if(!busy)formDisabledState.clear();
-  field('restoreInput').disabled=busy||!selectedRequest;
+  field('restoreInput').disabled=busy||inputRestoring||!selectedRequest;
   field('rerun').disabled=busy;
 }
 
@@ -368,7 +397,7 @@ field('rerun').addEventListener('click', async () => {
   setBusy(true);
   const sequence=beginView();
   try {
-    const job = await request('/v1/videos/identity-detection/jobs', {
+    const job = await request(payload.characters?'/v2/videos/identity-detection/jobs':'/v1/videos/identity-detection/jobs', {
       method: 'POST',
       headers: {'Content-Type': 'application/json', 'Idempotency-Key': PrismRequests.createRequestId()},
       body: JSON.stringify(payload),
@@ -387,6 +416,7 @@ field('detection').addEventListener('submit', async event => {
   event.preventDefault();
   if (sourceLoading) { statusLine.textContent = '来源素材正在载入，请稍候再提交。'; return; }
   if (pageBusy || !field('model').value || field('model').disabled) return;
+  if(isMulti()){await submitMultiDetection();return;}
   if ((!videoMediaId && !field('video').files.length) || (!referenceMediaId && !referenceBlob && !field('reference').files.length)) {
     statusLine.textContent = '请选择分镜视频和角色参考图。';
     return;
@@ -462,12 +492,12 @@ function drawCrop() {
   context.drawImage(referenceImage, 0, 0, canvas.width, canvas.height);
   if (cropBox) { context.strokeStyle = '#83b2ff'; context.lineWidth = 3; context.strokeRect(cropBox.x, cropBox.y, cropBox.w, cropBox.h); }
 }
-async function editReference(blob) {
+async function editReference(blob, isCurrent=()=>true) {
   const sequence = ++referenceSequence;
   const image = new Image();
   const url = URL.createObjectURL(blob);
   try { image.src = url; await image.decode(); } finally { URL.revokeObjectURL(url); }
-  if (sequence !== referenceSequence) return;
+  if (sequence !== referenceSequence || !isCurrent()) return;
   originalReferenceMediaId=undefined;appliedCrop=undefined;
   originalReference = blob; referenceBlob = blob; referenceImage = image; cropBox = undefined;
   const scale = Math.min(1, 1000 / image.naturalWidth);
@@ -500,16 +530,25 @@ field('applyCrop').addEventListener('click', async () => {
   referenceBlob = blob; referenceMediaId = undefined; pendingSubmission = undefined;
   previewBlob(field('referencePreview'), blob); updateInputSources();
   field('cropStatus').textContent = '已选择参考脸：' + output.width + ' × ' + output.height + '。提交时保存为新素材，保留原图。';
+  if(editingMultiRole && isMulti()) {
+    editingMultiRole.manualBlob=blob;editingMultiRole.manualCrop=appliedCrop;editingMultiRole.manualId=undefined;
+    editingMultiRole.error='';editingMultiRole.ready=true;
+    setRolePreview(editingMultiRole,blob);renderMultiRoles();
+  }
 });
-field('resetCrop').addEventListener('click', async () => {const id=originalReferenceMediaId; referenceMediaId=undefined;pendingSubmission=undefined;await editReference(originalReference);originalReferenceMediaId=id;updateInputSources();});
-async function refreshInputs() {
-  if (videoMediaId) previewBlob(field('inputVideo'), await mediaBlob(videoMediaId));
-  if (referenceMediaId){
-    const finalId=referenceMediaId, provenance=structuredClone(inputSource || {});
+field('resetCrop').addEventListener('click', async () => {
+  if(editingMultiRole&&isMulti()){await prepareMultiRole(editingMultiRole);field('cropEditor').hidden=true;editingMultiRole=undefined;return;}
+  const id=originalReferenceMediaId;referenceMediaId=undefined;pendingSubmission=undefined;await editReference(originalReference);originalReferenceMediaId=id;updateInputSources();
+});
+async function refreshInputs(isCurrent=()=>true) {
+  const videoId=videoMediaId,finalId=referenceMediaId,provenance=structuredClone(inputSource || {});
+  if (videoId) {const blob=await mediaBlob(videoId);if(!isCurrent())return;previewBlob(field('inputVideo'),blob);}
+  if (finalId){
     const originalId=provenance.original_reference_media_id || finalId;
-    await editReference(await mediaBlob(originalId));originalReferenceMediaId=originalId;
+    const original=await mediaBlob(originalId);if(!isCurrent())return;
+    await editReference(original,isCurrent);if(!isCurrent())return;originalReferenceMediaId=originalId;
     appliedCrop=provenance.crop_box;
-    if(appliedCrop){const scale=canvas.width/referenceImage.naturalWidth;cropBox={x:appliedCrop.x*scale,y:appliedCrop.y*scale,w:appliedCrop.width*scale,h:appliedCrop.height*scale};drawCrop();previewBlob(field('referencePreview'),await mediaBlob(finalId));referenceBlob=await mediaBlob(finalId);field('cropStatus').textContent='已恢复保存的参考脸及原图裁剪位置。';}
+    if(appliedCrop){const cropped=await mediaBlob(finalId);if(!isCurrent())return;const scale=canvas.width/referenceImage.naturalWidth;cropBox={x:appliedCrop.x*scale,y:appliedCrop.y*scale,w:appliedCrop.width*scale,h:appliedCrop.height*scale};drawCrop();previewBlob(field('referencePreview'),cropped);referenceBlob=cropped;field('cropStatus').textContent='已恢复保存的参考脸及原图裁剪位置。';}
   }
 }
 field('syncPlay').addEventListener('click', async () => {
@@ -546,6 +585,7 @@ field('sourcePicker').addEventListener('toggle', () => {if(field('sourcePicker')
 // This also works when the same stable H3 task ID has since been updated or is running again.
 async function loadSource(id, revision, expectedVideoId) {
   const sequence = ++sourceDetailSequence;
+  clearMultiRoles();
   sourceLoading = true;
   field('linkedSource').hidden = false;
   field('linkedSourceStatus').textContent = '正在核对来源任务、结果版本与参考素材…';
@@ -576,7 +616,7 @@ async function loadSource(id, revision, expectedVideoId) {
     inputSource={origin:'h3',h3_job_id:id,input_revision:versionNumber,reference_media_ids:version.request?.reference_media_ids || []};
     const title = version.request?.name || job.display_title || id;
     field('linkedSourceStatus').textContent = title + ' · 输入第 ' + versionNumber + ' 版 · 视频编号：' + artifact.id;
-    statusLine.textContent = '视频已载入。请选择本次要检测的人物参考图，必要时框选人脸，再开始检测。';
+    statusLine.textContent = isMulti()?'视频已载入。请选择一张或多张角色卡，自动裁脸后再开始检测。':'视频已载入。请选择本次要检测的人物参考图，必要时框选人脸，再开始检测。';
     // Preserve Picture numbering; scene images are shown but never auto-selected as a person.
     const ids = version.request?.reference_media_ids || [];
     if (!ids.length) field('linkedSourceStatus').textContent += '。此版本没有图片参考，请自行上传清晰人物图。';
@@ -586,11 +626,18 @@ async function loadSource(id, revision, expectedVideoId) {
         const refBlob = await mediaBlob(refId);
         if (sequence !== sourceDetailSequence) return;
         const button=document.createElement('button'); button.type='button';
+        button.dataset.referenceId=refId;
         const image=document.createElement('img'); image.src=URL.createObjectURL(refBlob); sourceUrls.push(image.src); image.alt='Picture '+(index+1);
         button.append(image,document.createTextNode('选择 Picture '+(index+1)));
         button.setAttribute('aria-pressed','false');
         button.addEventListener('click', async () => {
           if(pageBusy || sequence !== sourceDetailSequence)return;
+          if(isMulti()) {
+            const existing=multiRoles.find(r=>r.originalId===refId);
+            if(existing){removeMultiRole(existing);button.setAttribute('aria-pressed','false');}
+            else{button.setAttribute('aria-pressed','true');await addMultiRole({blob:refBlob,originalId:refId,pictureNumber:index+1});}
+            return;
+          }
           referenceMediaId=undefined; field('reference').value=''; pendingSubmission=undefined;
           try {
             await editReference(refBlob);originalReferenceMediaId=refId;if(inputSource)inputSource.picture_number=index+1;
@@ -636,4 +683,184 @@ field('video').addEventListener('change', () => {deepLinkPending=false;++sourceD
 if(deepLinkPending)loadLinkedSource();
 else refreshInputs().catch(error => {statusLine.textContent=error.message;});
 
-window.addEventListener('pagehide',()=>{++viewSequence;clearTimeout(pollTimer);viewController?.abort();stopMedia();});
+function setRolePreview(role,blob) {
+  if(role.previewUrl)URL.revokeObjectURL(role.previewUrl);
+  role.previewUrl=URL.createObjectURL(blob);
+}
+function setRoleOriginal(role,blob) {
+  if(role.originalUrl)URL.revokeObjectURL(role.originalUrl);
+  role.originalUrl=URL.createObjectURL(blob);
+}
+function cancelInputRestore() {
+  ++inputRestoreSequence;
+  if(inputRestoring){inputRestoring=false;sourceLoading=false;field('restoreInput').disabled=pageBusy||!selectedRequest;}
+}
+function releaseRoleImages(role) {
+  for(const key of ['previewUrl','originalUrl'])if(role[key])URL.revokeObjectURL(role[key]);
+}
+function clearMultiRoles() {
+  cancelInputRestore();
+  for(const role of multiRoles)releaseRoleImages(role);
+  multiRoles=[];editingMultiRole=undefined;renderMultiRoles();
+}
+function removeMultiRole(role) {
+  multiRoles=multiRoles.filter(item=>item!==role);
+  releaseRoleImages(role);
+  if(editingMultiRole===role){editingMultiRole=undefined;field('cropEditor').hidden=true;}
+  pendingSubmission=undefined;
+  for(const button of field('sourceReferences').querySelectorAll('button')) {
+    if(button.dataset.referenceId===role.originalId)button.setAttribute('aria-pressed','false');
+  }
+  renderMultiRoles();
+}
+function renderMultiRoles() {
+  field('multiRoles').replaceChildren(...multiRoles.map((role,index)=>{
+    const card=document.createElement('section');card.className='identity-role';
+    const label=role.name?.trim() || String.fromCharCode(65+index);
+    const title=document.createElement('strong');title.textContent='角色 '+label+(role.pictureNumber?' · Picture '+role.pictureNumber:'');
+    const images=document.createElement('div');images.className='identity-role-images';
+    const originalFigure=document.createElement('figure'),cropFigure=document.createElement('figure');
+    const originalCaption=document.createElement('figcaption');originalCaption.textContent='角色参考原图';
+    const cropCaption=document.createElement('figcaption');cropCaption.textContent='实际参考脸';
+    const original=document.createElement('img');original.alt=label+' 参考原图';original.dataset.roleOriginal='';
+    if(role.originalUrl)original.src=role.originalUrl;
+    const image=document.createElement('img');image.alt=label+' 实际参考脸';image.dataset.roleCrop='';
+    if(role.previewUrl)image.src=role.previewUrl;
+    originalFigure.append(originalCaption,original);cropFigure.append(cropCaption,image);
+    images.append(originalFigure,cropFigure);
+    const name=document.createElement('input');name.placeholder='角色名称，留空显示 '+String.fromCharCode(65+index);name.maxLength=100;name.value=role.name||'';
+    name.setAttribute('aria-label','角色 '+String.fromCharCode(65+index)+' 名称');
+    name.addEventListener('input',()=>{role.name=name.value;role.nameEdited=true;pendingSubmission=undefined;title.textContent='角色 '+(name.value.trim()||String.fromCharCode(65+index));});
+    const status=document.createElement('p');status.textContent=role.loading?'正在自动检测并裁脸…':role.error||
+      (role.manualBlob?'已使用手动裁脸。':role.selection?'已自动裁脸：检出 '+role.selection.detected_faces+' 张脸，选用大脸特写。':'等待自动裁脸。');
+    const retry=document.createElement('button');retry.type='button';retry.textContent='重新自动裁脸';retry.disabled=role.loading;
+    retry.onclick=()=>prepareMultiRole(role);
+    const manual=document.createElement('button');manual.type='button';manual.textContent='手动调整';manual.disabled=role.loading;
+    manual.onclick=async()=>{if(pageBusy)return;editingMultiRole=role;await editReference(role.blob);originalReferenceMediaId=role.originalId;field('cropEditor').scrollIntoView({block:'nearest'});};
+    const remove=document.createElement('button');remove.type='button';remove.textContent='移除此角色';remove.onclick=()=>removeMultiRole(role);
+    card.append(title,images,name,status,retry,manual,remove);return card;
+  }));
+  field('multiStatus').textContent=isMulti()?'已选 '+multiRoles.length+' 个角色。每张卡属于同一角色时可自动选脸；真实多人照片请手动确认目标。':'';
+}
+async function addMultiRole(options) {
+  cancelInputRestore();
+  if(multiRoles.length>=9){statusLine.textContent='一次最多选择 9 个角色。';return;}
+  const role={...options,id:PrismRequests.createRequestId(),name:'',source:inputSource?structuredClone(inputSource):{origin:'upload'}};
+  setRoleOriginal(role,role.blob);
+  if(role.pictureNumber)role.source.picture_number=role.pictureNumber;
+  multiRoles.push(role);pendingSubmission=undefined;renderMultiRoles();
+  await prepareMultiRole(role);
+}
+async function prepareMultiRole(role) {
+  if(pageBusy||role.loading||!multiRoles.includes(role))return;
+  const modelId=field('model').value;
+  if(!modelId||field('model').disabled){role.error='请先选择检测模型，再点击重新自动裁脸。';renderMultiRoles();return;}
+  role.loading=true;role.ready=false;role.error='';pendingSubmission=undefined;renderMultiRoles();
+  try {
+    if(!role.originalId){
+      const form=new FormData();form.append('file',role.blob,'reference.png');
+      role.originalId=(await request('/v1/media',{method:'POST',body:form})).id;
+    }
+    const result=await request('/v1/videos/identity-detection/reference-face',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({reference_media_id:role.originalId,model_config_id:modelId})});
+    if(!multiRoles.includes(role))return;
+    const blob=await mediaBlob(result.reference.id);
+    if(!multiRoles.includes(role))return;
+    if(modelId!==field('model').value)throw Error('模型已更换，请重新自动裁脸。');
+    role.manualBlob=undefined;role.manualCrop=undefined;role.manualId=undefined;
+    role.selection=result.selection;role.ready=true;role.previewModelId=modelId;
+    if(!role.nameEdited)role.name=result.name||'';
+    setRolePreview(role,blob);
+  } catch(error) {
+    role.error=referenceErrors[error.message]||error.message;
+  } finally {role.loading=false;if(multiRoles.includes(role))renderMultiRoles();}
+}
+function updateMultiMode() {
+  field('multiRoles').hidden=!isMulti();field('multiStatus').hidden=!isMulti();
+  field('characterName').parentElement.hidden=isMulti();
+  field('reference').multiple=isMulti();pendingSubmission=undefined;
+  field('cropEditor').hidden=true;editingMultiRole=undefined;
+  renderMultiRoles();
+}
+field('multiMode').addEventListener('change',()=>{cancelInputRestore();updateMultiMode();});
+field('model').addEventListener('change',()=>{
+  for(const role of multiRoles){if(!role.manualBlob){role.ready=false;role.error='模型已更换，请重新自动裁脸。';}}
+  renderMultiRoles();
+});
+updateMultiMode();
+
+async function submitMultiDetection() {
+  if((!videoMediaId&&!field('video').files.length)||!multiRoles.length){statusLine.textContent='请选择一个视频和至少一张角色参考卡。';return;}
+  if(multiRoles.some(r=>r.loading||!r.ready)){statusLine.textContent='请等待自动裁脸完成，或对失败角色手动调整后再提交。';return;}
+  setBusy(true);const sequence=beginView();
+  try {
+    if(!pendingSubmission){
+      const videoId=videoMediaId||(await upload('/v1/videos/identity-detection/media','video')).id;
+      videoMediaId=videoId;
+      const characters=[];
+      for(const role of multiRoles){
+        let referenceId=role.originalId;
+        if(role.manualBlob){
+          if(!role.manualId){const form=new FormData();form.append('file',role.manualBlob,'reference-face.png');role.manualId=(await request('/v1/media',{method:'POST',body:form})).id;}
+          referenceId=role.manualId;
+        }
+        characters.push({character_id:role.id,name:role.name.trim(),reference_media_id:referenceId,
+          reference_mode:role.manualBlob?'manual':'auto',
+          source:{...role.source,original_reference_media_id:role.originalId,
+            crop_box:role.manualCrop||null,character_name:role.name.trim()}});
+      }
+      pendingSubmission={key:PrismRequests.createRequestId(),body:JSON.stringify({
+        video_media_id:videoId,model_config_id:field('model').value,threshold:Number(field('threshold').value),characters})};
+    }
+    const job=await request('/v2/videos/identity-detection/jobs',{method:'POST',
+      headers:{'Content-Type':'application/json','Idempotency-Key':pendingSubmission.key},body:pendingSubmission.body});
+    acceptedSubmission(job,sequence);pendingSubmission=undefined;
+  } catch(error){field('submissionStatus').textContent=referenceErrors[error.message]||error.message;}
+  finally{setBusy(false);}
+}
+async function restoreMultiInput(input,savedResult,isCurrent) {
+  inputSource=undefined;
+  videoMediaId=input.video_media_id;field('video').value='';field('reference').value='';
+  field('threshold').value=input.threshold;restoredModelId=input.model_config_id;field('model').value=restoredModelId;
+  const restored=[];let committed=false;
+  try {
+    const video=await mediaBlob(input.video_media_id);if(!isCurrent())return;
+    for(const character of input.characters){
+      const originalId=character.source?.original_reference_media_id||character.reference_media_id;
+      const originalBlob=await mediaBlob(originalId);if(!isCurrent())return;
+      const role={id:character.character_id,name:character.name||'',originalId,source:character.source||{origin:'upload'},
+        pictureNumber:character.source?.picture_number,blob:originalBlob,ready:true};
+      restored.push(role);setRoleOriginal(role,originalBlob);
+      const saved=savedResult?.characters?.find(c=>c.character_id===role.id);
+      if(character.reference_mode==='manual'){
+        role.manualBlob=await mediaBlob(character.reference_media_id);role.manualId=character.reference_media_id;role.manualCrop=character.source?.crop_box;
+        setRolePreview(role,role.manualBlob);
+      } else if(saved?.reference){role.selection=saved.selection;setRolePreview(role,await mediaBlob(saved.reference.id));}
+      else{role.ready=false;role.error='请点击重新自动裁脸后提交。';setRolePreview(role,role.blob);}
+    }
+    if(!isCurrent())return;
+    multiRoles=restored;committed=true;previewBlob(field('inputVideo'),video);
+    renderMultiRoles();updateInputSources();statusLine.textContent='已恢复全部角色、名称和参考图；未提交新检测。';
+  } finally {if(!committed)for(const role of restored)releaseRoleImages(role);}
+}
+function showMultiResult(job,sequence) {
+  const result=job.result,samples=result.samples;
+  field('summary').textContent='每秒抽样一次，'+samples.length+' 个采样点，'+result.characters.length+' 个角色。未知或缺失表示证据不足，不等同于崩脸。';
+  field('characterResults').replaceChildren(...result.characters.map(role=>{
+    const section=document.createElement('section');section.className='identity-role-result';
+    const title=document.createElement('strong');title.textContent=role.display_name+'：'+role.matched_samples+'/'+role.total_samples+' 个采样点匹配';section.append(title);
+    if(role.reference){const button=document.createElement('button');button.type='button';button.textContent='查看实际参考脸';button.onclick=async()=>{try{const image=document.createElement('img');image.alt=role.display_name+' 实际参考脸';const blob=await mediaBlob(role.reference.id);if(sequence!==viewSequence)return;image.src=URL.createObjectURL(blob);sourceUrls.push(image.src);button.replaceWith(image);}catch(error){button.textContent=error.message;}};section.append(button);}
+    for(const interval of role.anomaly_intervals||[])section.append(jumpButton(role.display_name+' '+interval.start_seconds+'～'+interval.end_seconds+' 秒 · '+(labels[interval.status]||interval.status),interval.start_seconds));
+    return section;
+  }));
+  field('intervals').replaceChildren();
+  field('samples').replaceChildren(...samples.map(sample=>{
+    const row=document.createElement('tr');row.insertCell().append(jumpButton(sample.timestamp_seconds+' 秒',sample.timestamp_seconds));
+    row.insertCell().textContent=sample.characters.map(c=>c.display_name+'：'+(labels[c.status]||c.status)).join('；');
+    row.insertCell().textContent=sample.characters.map(c=>c.display_name+' '+(Number.isFinite(c.similarity)?c.similarity.toFixed(3):'—')).join('；');return row;
+  }));
+  reviewJob=job;field('rerun').hidden=true;field('review').hidden=false;loadResultVideos(job,sequence);
+}
+
+window.addEventListener('pagehide',()=>{++viewSequence;clearTimeout(pollTimer);viewController?.abort();stopMedia();clearMultiRoles();});

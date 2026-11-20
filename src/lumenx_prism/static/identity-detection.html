@@ -7,9 +7,9 @@
   <link rel="stylesheet" href="/static/production.css">
   <link rel="stylesheet" href="/static/tool-layout.css">
   <link rel="stylesheet" href="/static/prompt-images.css">
-  <link rel="stylesheet" href="/static/identity-detection.css?v=1">
+  <link rel="stylesheet" href="/static/identity-detection.css?v=2">
   <script defer src="/static/request-utils.js"></script>
-  <script defer src="/static/identity-detection.js?v=13"></script>
+  <script defer src="/static/identity-detection.js?v=15"></script>
 </head>
 <body>
 <div class="tool-shell">
@@ -31,8 +31,13 @@
       <label>或上传检测视频（2～150 秒，最多 128 MB）<input id="video" type="file" accept="video/*"></label>
       <p id="videoSource"></p>
       <video id="inputVideo" controls playsinline preload="metadata" hidden></video>
-      <h3>目标人物参考脸</h3><label>人物标签（可选）<input id="characterName" maxlength="100" placeholder="便于后续校准与恢复"></label>
-      <label>上传人物参考图<input id="reference" type="file" accept="image/png,image/jpeg,image/webp"></label>
+      <h3>目标人物参考脸</h3>
+      <label><input id="multiMode" type="checkbox" checked>多角色检测与自动裁脸</label>
+      <p class="muted">一张角色卡对应一个角色，可选择多张卡；场景图请勿选择。三视图自动提取大脸特写，有误时可手动调整。未命名角色按选择顺序显示 A、B、C。</p>
+      <div id="multiRoles" aria-label="已选择的检测角色"></div>
+      <p id="multiStatus" role="status"></p>
+      <label>人物标签（可选）<input id="characterName" maxlength="100" placeholder="单人物模式标签"></label>
+      <label>上传人物参考图<input id="reference" type="file" multiple accept="image/png,image/jpeg,image/webp"></label>
       <p id="referenceSource"></p>
       <div id="cropEditor" hidden>
         <p class="muted">在图片上拖动框选一张清晰人脸，保留额头、下巴和少量边缘。三栏参考卡请先裁脸。</p>
@@ -71,7 +76,8 @@
         <figure><figcaption>送检原片</figcaption><video id="preview" controls playsinline preload="metadata"></video></figure>
         <figure><figcaption>离线标注视频</figcaption><video id="annotated" controls playsinline preload="metadata"></video></figure>
       </div>
-      <p>绿色为达到阈值的最高分人脸，橙色为其他检测框。框按每秒采样结果生成，快动作时可能偏移。</p>
+      <p>多角色结果按角色名或 A、B、C 标注；绿色为匹配，橙色为未知或待复核。框按每秒采样结果生成，快动作时可能偏移。</p>
+      <div id="characterResults"></div>
       <button id="rerun" type="button" hidden>用原素材重新检测并生成标注视频</button>
       <h3>待复核区间</h3>
       <ul id="intervals"></ul>

@@ -39,12 +39,37 @@ class ProductionJobs(ImageJobs):
             from .identity_detection import identity_config, MAX_IDENTITY_SECONDS, IDENTITY_DURATION_TOLERANCE
             config = identity_config(configs, payload.model_config_id)
             from .identity_source import validate_identity_source
-            validate_identity_source(self.collection.database, payload, media)
-            refs = media.snapshot([payload.video_media_id, payload.reference_media_id])
-            if [ref['kind'] for ref in refs] != ['video', 'image']:
+            if hasattr(payload, 'characters'):
+                from types import SimpleNamespace
+                from .identity_multirole import reference_metadata
+                for index, character in enumerate(payload.characters):
+                    validate_identity_source(self.collection.database,
+                        SimpleNamespace(source=character.source, video_media_id=payload.video_media_id), media)
+                    if not character.name:
+                        request['characters'][index]['name'] = reference_metadata(
+                            self.collection.database, character.source.original_reference_media_id
+                            if character.source and character.source.original_reference_media_id else character.reference_media_id)
+                refs = media.snapshot([payload.video_media_id, *[c.reference_media_id for c in payload.characters]])
+                for character in payload.characters:
+                    if character.source and character.source.original_reference_media_id:
+                        original = media.snapshot([character.source.original_reference_media_id])[0]
+                        if character.source.crop_box:
+                            from .identity_calibration import ReferenceCrop, validate_reference_crop
+                            validate_reference_crop(media, ReferenceCrop(
+                                original_media_id=character.source.original_reference_media_id,
+                                box=character.source.crop_box), refs[1 + payload.characters.index(character)])
+                        if original['id'] not in [r['id'] for r in refs]:
+                            refs.append(original)
+            else:
+                validate_identity_source(self.collection.database, payload, media)
+                refs = media.snapshot([payload.video_media_id, payload.reference_media_id])
+            if [ref['kind'] for ref in refs] != ['video'] + ['image'] * (len(refs)-1):
                 raise ConfigError('identity_media_kind_mismatch', 422)
             if not 0 < refs[0].get('duration_seconds', 0) <= MAX_IDENTITY_SECONDS + IDENTITY_DURATION_TOLERANCE:
                 raise ConfigError('identity_video_duration_invalid', 422)
+            if hasattr(payload, 'characters'):
+                for ref in refs:
+                    media.read_verified(ref['id'], ref['sha256'])
         elif kind=='work_entities':
             from .work_assets import entities_prompt
             config=configs.resolve_entity_model();prompt=entities_prompt(payload)

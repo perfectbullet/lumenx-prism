@@ -787,6 +787,7 @@ def upload_h3_reference(kind:Literal['audio','video'],response:Response,file:Upl
 
 
 from .identity_detection import IdentityDetectionInput
+from .identity_multirole import MultiIdentityInput, ReferenceFaceInput, preview_reference
 
 
 @app.get('/tools/identity-detection', include_in_schema=False)
@@ -811,6 +812,18 @@ def submit_identity_detection(payload: IdentityDetectionInput, response: Respons
 
 
 # Calibration candidates remain separate from the H3 source and require explicit selection.
+@app.post('/v2/videos/identity-detection/jobs', status_code=202, dependencies=[Depends(require_service_auth)])
+def submit_multirole_detection(payload: MultiIdentityInput, response: Response,
+                               idempotency_key: str = Header(min_length=1, max_length=128),
+                               jobs=Depends(get_jobs), configs=Depends(get_model_configs), media=Depends(get_media)):
+    return production_submit('identity_detection', payload, idempotency_key, response, jobs, configs, media)
+
+
+@app.post('/v1/videos/identity-detection/reference-face', dependencies=[Depends(require_service_auth)])
+def automatic_reference_face(payload: ReferenceFaceInput, configs=Depends(get_model_configs), media=Depends(get_media)):
+    return config_operation(lambda: preview_reference(media, configs, payload))
+
+
 from .identity_calibration import CalibrationInput, CandidateChoice
 
 @app.get('/tools/identity-calibration', include_in_schema=False)

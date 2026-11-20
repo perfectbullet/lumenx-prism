@@ -19,7 +19,8 @@ await page.route('http://test/**',async route=>{
  const json=body=>route.fulfill({json:body});
  if(u.pathname.startsWith('/static/')){try{return route.fulfill({body:await readFile(root+u.pathname.slice(8)),contentType:u.pathname.endsWith('.js')?'text/javascript':'text/css'});}catch{return route.fulfill({status:404,body:''});}}
  if(u.pathname==='/tools/h3-ref2va')return route.fulfill({body:await readFile(root+'h3-standalone.html'),contentType:'text/html'});
- if(u.pathname==='/tools/identity-detection')return route.fulfill({body:await readFile(root+'identity-detection.html'),contentType:'text/html'});
+ // Keep this suite on the legacy single-role workflow; the multi-role suite tests the new default.
+ if(u.pathname==='/tools/identity-detection')return route.fulfill({body:(await readFile(root+'identity-detection.html','utf8')).replace('id="multiMode" type="checkbox" checked','id="multiMode" type="checkbox"'),contentType:'text/html'});
  if(u.pathname==='/v1/model-configs')return json({items:[{id:'model',enabled:true,kind:'video',provider:'insightface',protocol:'custom_http',base_url:'http://model',name:'检测服务',model:'buffalo_l'}],has_more:false});
  if(u.pathname==='/v1/jobs'){queries.push(u.search);if(u.searchParams.get('type')==='video_generation')return json({items:[{id:sourceId,display_title:'EP02 S11',status:'succeeded',created_at:'2026-11-11T01:00:00Z'}],has_more:false,total:1});return json({items:Array.from({length:u.searchParams.get('offset')==='6'?1:6},(_,i)=>job(i+Number(u.searchParams.get('offset')))),has_more:u.searchParams.get('offset')!=='6',total:7});}
  if(u.pathname==='/v1/jobs/'+sourceId)return json({id:sourceId,type:'video_generation',status:'succeeded',input_revision:currentRevision,request:{engine:'standalone',mode:'ref2va',name:'EP02 S11',reference_media_ids:currentRevision===1?[ref]:['latest-ref']},result:{artifacts:[{id:currentRevision===1?id:'latest-video'}]}});

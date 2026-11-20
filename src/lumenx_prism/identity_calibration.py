@@ -99,6 +99,8 @@ def calibration_source(jobs, source_id, configs, media, *, check_target=True, re
     source = jobs.get(str(source_id))
     if source['type'] != 'identity_detection' or source['status'] != 'succeeded':
         raise ConfigError('calibration_detection_required', 422)
+    if source['request'].get('characters'):
+        raise ConfigError('calibration_single_subject_detection_required', 422)
     result = source.get('result') or {}
     if reference_media_id is None and result.get('reference_selection', {}).get('detected_faces') != 1:
         raise ConfigError('calibration_single_reference_required', 422)

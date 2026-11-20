@@ -40,6 +40,9 @@ def identity_config(configs, config_id):
 
 
 def detect_identity(media, refs, request, config, job_id):
+    if request.get('characters'):
+        from .identity_multirole import detect_multiple_identity
+        return detect_multiple_identity(media, refs, request, config, job_id)
     video, reference = refs
     source = media.read_verified(video['id'], video['sha256'])
     image = media.read_verified(reference['id'], reference['sha256'])
@@ -159,10 +162,10 @@ def _compare(client, reference, target, threshold):
 
 def _render_annotation(source, output, samples, *, timeout_seconds=120):
     filters = []
-    for sample in samples:
+    for sample_index, sample in enumerate(samples):
         timestamp = sample['timestamp_seconds']
         start, end = max(0, timestamp - 0.5), timestamp + 0.5
-        for box in sorted(sample['face_boxes'], key=lambda box: box['matched']):
+        for box_index, box in enumerate(sorted(sample['face_boxes'], key=lambda box: box['matched'])):
             color = '0x22c55e' if box['matched'] else '0xf59e0b'
             left, top = float(box['left']), float(box['top'])
             visible = f"enable='gte(t,{start})*lt(t,{end})'"
@@ -173,8 +176,21 @@ def _render_annotation(source, output, samples, *, timeout_seconds=120):
             )
             score = box['similarity']
             label = f'{score:.3f}' if score is not None else 'N/A'
+            if box.get('display_name'):
+                label = box['display_name'] + ' ' + label
+            # User names go through a text file: quotes, %, colons and filter syntax
+            # cannot become FFmpeg expressions. Disable drawtext expansion as well.
+            label_path = output.parent / f'identity-label-{sample_index}-{box_index}.txt'
+            label_path.write_text(label.replace('\n', ' ').replace('\r', ' '), encoding='utf-8')
+            font = next((p for p in (
+                '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+                '/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc',
+                '/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc',
+                '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc',
+            ) if Path(p).is_file()), None)
+            font_option = f"fontfile='{font}':" if font else ''
             filters.append(
-                f"drawtext=text={label}:fontsize=max(14\\,h*0.035):"
+                f"drawtext=textfile='{label_path}':expansion=none:{font_option}fontsize=max(14\\,h*0.035):"
                 f"x=min(w-tw-4\\,max(4\\,w*{left})):y=max(4\\,h*{top}-th-8):"
                 f"fontcolor=black:box=1:boxcolor={color}:boxborderw=3:{visible}"
             )
@@ -196,8 +212,9 @@ def _render_annotation(source, output, samples, *, timeout_seconds=120):
 def _post(client, path, files, data):
     try:
         response = client.post(path, files=files, data=data)
-        if path == 'v1/compare' and response.status_code == 422:
-            if response.json().get('error', {}).get('code') == 'face_not_found':
+        if path in ('v1/compare', 'v1/embeddings') and response.status_code == 422:
+            code = response.json().get('error', {}).get('code')
+            if code == 'face_not_found' or (path == 'v1/embeddings' and code == 'embedding_unavailable'):
                 raise ConfigError('insightface_face_not_found', 422)
         response.raise_for_status()
         return response.json()
