@@ -1,6 +1,6 @@
 'use strict';
 (()=>{
-const $=id=>document.getElementById(id),states={queued:'排队中',running:'处理中',succeeded:'成功',failed:'失败'},storage='prism.prompt-images.';
+const $=id=>document.getElementById(id),states={queued:'排队中',running:'处理中',succeeded:'成功',failed:'失败',cancelled:'已取消／归档'},storage='prism.prompt-images.';
 let references=[],referenceURLs=[],referenceSeq=0;
 let busy=false,current=null,offset=0,historySeq=0,detailSeq=0,urls=[],pending=null,sourceContext={},assetScope=null;
 const get=k=>{try{return sessionStorage.getItem(storage+k);}catch{return null;}},put=(k,v)=>{try{v===null?sessionStorage.removeItem(storage+k):sessionStorage.setItem(storage+k,v);}catch{}};

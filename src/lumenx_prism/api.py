@@ -275,7 +275,7 @@ def submit_entity_job(payload: EntityExtractionRequest, response: Response,
 @app.get('/v1/jobs', dependencies=[Depends(require_service_auth)])
 def list_jobs(response: Response, background_tasks:BackgroundTasks, limit: int = Query(20, ge=1, le=100),
               offset: int = Query(0, ge=0, le=10000),
-              status: Literal['queued', 'running', 'succeeded', 'failed'] | None = None,
+              status: Literal['queued', 'running', 'succeeded', 'failed', 'cancelled'] | None = None,
               job_type: Literal['entity_extraction', 'image_generation','storyboard_generation','video_generation','video_assembly','image_polish','script_planning','work_breakdown','work_entities','identity_detection','identity_calibration'] | None = Query(None, alias='type'),
               draft_id: UUID | None = None, revision: int | None = Query(None,ge=1),
               work_id: UUID | None = None, edition_id: UUID | None = None, episode_id: str | None = None, episode_ids: str | None = None,
@@ -292,7 +292,7 @@ def list_jobs(response: Response, background_tasks:BackgroundTasks, limit: int =
 
 @app.get('/v1/gpu/jobs/history',dependencies=[Depends(require_service_auth)])
 def gpu_job_history(response:Response,background_tasks:BackgroundTasks,limit:int=Query(20,ge=1,le=100),offset:int=Query(0,ge=0,le=10000),
-                    status:Literal['succeeded','failed'] | None=None,
+                    status:Literal['succeeded','failed','cancelled'] | None=None,
                     job_type:Literal['image_generation','video_generation'] | None=Query(None,alias='type'),
                     name_query:str | None=Query(None,max_length=100),jobs=Depends(get_jobs)):
     response.headers['Cache-Control']='no-store'
@@ -897,3 +897,18 @@ def extract_video_frame(payload: FrameRequest, response: Response, media=Depends
     from .video_frames import extract_frame
     response.headers['Cache-Control']='no-store'
     return config_operation(lambda:extract_frame(media,payload))
+
+
+from pydantic import BaseModel, ConfigDict, Field
+
+class ArchiveGPUJobsRequest(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    job_ids:list[UUID]=Field(min_length=1,max_length=100)
+
+@app.post('/v1/jobs/{job_id}/archive',dependencies=[Depends(require_service_auth)])
+def archive_gpu_job(job_id:UUID,jobs=Depends(get_jobs)):
+    return job_operation(lambda:GPUControl(jobs.collection.database).archive_job(str(job_id)))
+
+@app.post('/v1/gpu/jobs/archive',dependencies=[Depends(require_service_auth)])
+def archive_gpu_jobs(payload:ArchiveGPUJobsRequest,jobs=Depends(get_jobs)):
+    return job_operation(lambda:GPUControl(jobs.collection.database).archive_jobs(payload.job_ids))

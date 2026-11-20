@@ -101,7 +101,7 @@ def test_empty_200_free_is_accepted_and_queue_stays_paused(setup):
 
 def test_target_only_free_checks_target_process(setup):
     db,gpu,comfy,_,calls,image,video=setup;gpu.pause();comfy.free(image)
-    assert {str(r.url.host) for r in calls if r.url.path=='/queue'}=={'qwen'}
+    assert not [r for r in calls if r.url.path=='/queue']
     assert [r.url.host for r in calls if r.method=='POST']==['qwen']
 
 def test_maintenance_and_resume_are_mutually_exclusive(setup):
@@ -227,8 +227,70 @@ def test_offline_other_instance_does_not_block_idle_target_release(setup):
     with pytest.raises(ConfigError,match='comfy_cache_release_unavailable'):comfy.free()
 
 
-def test_busy_target_still_blocks_single_instance_release(setup):
+def test_busy_target_receives_direct_single_instance_release(setup):
     _,gpu,comfy,state,calls,_,video=setup
     gpu.pause();state['queue_running']=[[1,'external-task']]
-    with pytest.raises(ConfigError,match='comfy_queue_not_idle'):comfy.free(video)
-    assert not [r for r in calls if r.method=='POST']
+    assert comfy.free(video)['instances']==[video]
+    assert [r.url.host for r in calls if r.method=='POST']==['h3']
+
+
+def test_developer_single_free_ignores_pause_queues_and_holders(setup):
+ db,gpu,comfy,state,calls,image,video=setup
+ row(db,'video_generation','running');db.ai_resources.insert_one({'_id':'gpu0','job_id':'active-owner'})
+ state['queue_running']=[[1,'external']];state['queue_pending']=[[2,'pending']]
+ assert comfy.free(video)['instances']==[video]
+ assert [(r.method,r.url.path) for r in calls]==[('POST','/free')]
+ assert not gpu.paused() and db.ai_resources.find_one({'_id':'gpu0'})['job_id']=='active-owner'
+
+
+def test_archive_queue_is_terminal_retains_input_and_cannot_resume(setup):
+ db,gpu,*_=setup;id=row(db,'video_generation',request={'name':'不用执行','prompt':'keep'},scheduling_paused=True)
+ assert gpu.archive_job(id)['status']=='cancelled'
+ assert gpu.archive_job(id)['already_archived']
+ saved=db.ai_jobs.find_one({'_id':id});assert saved['request']['prompt']=='keep' and saved['archived_at']
+ assert ProductionJobs(db).claim_production('worker',['video_generation'],60) is None
+ assert ImageJobs(db).claim_image('worker',60) is None
+ assert ProductionJobs(db).list(20,0,gpu_history=True)['items'][0]['id']==id
+ with pytest.raises(ConfigError):gpu.job_pause(id,False)
+
+
+def test_archive_rejects_running_submitted_unknown_and_text(setup):
+ db,gpu,*_=setup
+ for values in [dict(status='running'),dict(execution={'prompt_id':'accepted'}),dict(executions=[{'state':'submitting'}]),dict(kind='entity_extraction')]:
+  id=row(db,**values)
+  with pytest.raises(ConfigError):gpu.archive_job(id)
+  assert not db.ai_jobs.find_one({'_id':id}).get('archived_at')
+
+
+def test_archive_bulk_only_explicit_targets_and_reports_conflicts(setup):
+ db,gpu,*_=setup;a=row(db);b=row(db,'video_generation','running');untouched=row(db)
+ r=gpu.archive_jobs([a,b]);assert r['archived']==[a] and r['skipped'][0]['id']==b
+ assert db.ai_jobs.find_one({'_id':untouched})['status']=='queued'
+
+
+def test_archive_loses_race_to_worker_claim(setup,monkeypatch):
+ db,gpu,*_=setup;id=row(db);original=db.ai_jobs.find_one_and_update
+ def race(query,*args,**kwargs):
+  db.ai_jobs.update_one({'_id':id},{'$set':{'status':'running'}})
+  return original(query,*args,**kwargs)
+ monkeypatch.setattr(db.ai_jobs,'find_one_and_update',race)
+ with pytest.raises(ConfigError):gpu.archive_job(id)
+ assert db.ai_jobs.find_one({'_id':id})['status']=='running'
+
+
+def test_archive_http_auth_bulk_validation_and_history(setup,monkeypatch):
+ from lumenx_prism.api import app,get_jobs
+ db,gpu,*_=setup;id=row(db,'video_generation',request={'name':'归档测试'});repo=ImageJobs(db)
+ app.dependency_overrides[get_jobs]=lambda:repo
+ monkeypatch.setenv('PRISM_SERVICE_AUTH_ENABLED','true');monkeypatch.setenv('AI_SERVICE_API_KEY','archive-test-key')
+ try:
+  with TestClient(app) as c:
+   assert c.post('/v1/jobs/'+id+'/archive').status_code==401
+   c.headers['Authorization']='Bearer archive-test-key'
+   assert c.post('/v1/gpu/jobs/archive',json={'job_ids':[]}).status_code==422
+   assert c.post('/v1/gpu/jobs/archive',json={'job_ids':[id]}).json()['archived']==[id]
+   assert c.post('/v1/jobs/'+id+'/archive').json()['already_archived']
+   r=c.get('/v1/gpu/jobs/history?status=cancelled').json();assert r['items'][0]['id']==id
+   assert r['items'][0]['archived_at']
+   assert c.get('/v1/jobs?status=cancelled').json()['total']==1
+ finally:app.dependency_overrides.clear()

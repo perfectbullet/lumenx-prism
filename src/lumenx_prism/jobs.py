@@ -32,7 +32,7 @@ class Jobs:
                   'error_context','duration_ms','request','effective_prompt','prompt_sha256','model_config','provider',
                   'requested_model','result','error_code','actual_model','usage','text_preview','text_length',
                   'calibration_state','calibration_choice','waiting_reason','memory_wait','execution_timing','input_revision','pending_input_revision','retry_count','last_retry_at','retry_mode','attempt','worker_id','lease_until','negative_prompt','reference_snapshot','workflow_snapshot',
-                  'prompt_mode','shot_id','board_title','scene_id','asset_type','generation_type','display_title','source_context','prompt_version','skill_revision','style_snapshot','scheduling_paused')
+                  'prompt_mode','shot_id','board_title','scene_id','asset_type','generation_type','display_title','source_context','prompt_version','skill_revision','style_snapshot','scheduling_paused','archived_at','cancellation_reason')
         return {'id':row['_id'], **{k:row[k] for k in fields if k in row}}
 
 
@@ -80,7 +80,7 @@ class Jobs:
         if scheduling_paused is not None:query['scheduling_paused']=True if scheduling_paused else {'$ne':True}
         if gpu_history:
             query['type']=job_type if job_type in ('image_generation','video_generation') else {'$in':['image_generation','video_generation']}
-            query['status']=status if status in ('succeeded','failed') else {'$in':['succeeded','failed']}
+            query['status']=status if status in ('succeeded','failed','cancelled') else {'$in':['succeeded','failed','cancelled']}
         if video_mode=='director_ref2va':
             query['request.engine']={'$ne':'standalone'};query['request.prompt_mode']='raw'
         elif video_mode:
@@ -174,7 +174,7 @@ class Jobs:
                     ('attempt', 'worker_id', 'started_at')}}
             self.attempts.update_one({'_id': row['claim_token']}, {'$setOnInsert': {
                 **base, 'status': 'running', 'phase': 'preparing'}}, upsert=True)
-            if row['status'] in ('succeeded', 'failed'):
+            if row['status'] in ('succeeded', 'failed', 'cancelled'):
                 self.attempts.update_one({'_id': row['claim_token']}, {'$set': {
                     key: row.get(key) for key in ('finished_at', 'status', 'phase', 'error_code')}})
                 self.collection.update_one({'_id': row['_id'], 'status': row['status']},

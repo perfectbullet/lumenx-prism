@@ -36,7 +36,7 @@ async function refreshBoardJobs(){
  if(route){const match=route.match(/script-plans\/([^/]+)\/scenes\/([^/]+)/);sceneId=match[2];const data=await api('/v1/script-plans/'+match[1]+'/scene-jobs?revision='+revision);rows=data.items.filter(r=>r.scene_id===sceneId);}
  else rows=await allJobs('storyboard_generation');
  if(sequence!==boardHistorySequence||route!==sceneRoute||revision!==sceneRevision)return;
- const states={queued:'排队中',running:'生成中',succeeded:'生成成功',failed:'生成失败'};
+ const states={queued:'排队中',running:'生成中',succeeded:'生成成功',failed:'生成失败',cancelled:'已取消／归档'};
  const label=r=>[(r.episode_id?'第 '+Number(r.episode_id.slice(1))+' 集':'')+(r.scene_id?' · 第 '+Number(r.scene_id.slice(1))+' 场':''),r.scene_title||r.display_title||r.title||'分镜生成任务',states[r.status]||r.status,new Date(r.created_at).toLocaleString('zh-CN',{hour12:false})].filter(Boolean).join(' · ');
  options($('boardJobs'),rows,label,rows.length?(sceneId?'选择本场生成记录':'选择分镜生成记录'):(sceneId?'本场尚无生成记录':'暂无分镜生成记录'));
  for(const option of $('boardJobs').options){const row=rows.find(r=>r.id===option.value);if(row)option.title=label(row)+' · 任务编号：'+row.id;}
@@ -91,7 +91,7 @@ sessionStorage.removeItem(batchKey);status('全部镜头已提交，按同一 GP
 }
 act(async()=>{await connect();const query=new URLSearchParams(location.search);if(page==='storyboards'&&query.get('plan'))await loadScene(query.get('plan'),Number(query.get('revision')),query.get('scene'));if(page==='storyboards'&&query.get('job')){const j=await api('/v1/jobs/'+query.get('job'));const c=j.request?.scene_context;if(c)showSceneInput(j.request);await loadBoardJob(j.id);}const id=new URLSearchParams(location.search).get('draft');if(id){if(page==='videos'){const row=await api('/v1/storyboards/'+id),context=row.input.scene_context?.work_context;if(context){await window.PrismWorkPick?.({work:context.work_id,edition:context.edition_id,episodes:[context.episode_id]});await window.PrismSyncPicker?.(context);const q=new URLSearchParams({work:context.work_id,edition:context.edition_id,episode:context.episode_id});history.replaceState(null,'','/tools/videos?'+q);}else history.replaceState(null,'','/tools/videos');await showVideoOverview();}else{$('drafts').value=id;draft=await api('/v1/storyboards/'+id);}}});
 if(page==='videos')window.addEventListener('pageshow',event=>{if(event.persisted)act(showVideoOverview);});
-setInterval(async()=>{if(busy||document.hidden)return;try{if(watchId){const j=await api('/v1/jobs/'+watchId);status(j.status+' / '+j.phase);if(['failed','succeeded'].includes(j.status)){watchId=null;if(page==='storyboards')await loadBoardJob(j.id);else if(j.status==='succeeded'){await videoRefresh();}else status(j.error_code,true);}}if(page==='videos'&&draft&&videoJobs.some(j=>['queued','running'].includes(j.status)))await videoRefresh();}catch(e){status(e.message,true);}},5000);
+setInterval(async()=>{if(busy||document.hidden)return;try{if(watchId){const j=await api('/v1/jobs/'+watchId);status(j.status+' / '+j.phase);if(['failed','succeeded','cancelled'].includes(j.status)){watchId=null;if(page==='storyboards')await loadBoardJob(j.id);else if(j.status==='succeeded'){await videoRefresh();}else status(j.error_code,true);}}if(page==='videos'&&draft&&videoJobs.some(j=>['queued','running'].includes(j.status)))await videoRefresh();}catch(e){status(e.message,true);}},5000);
 
 
 async function loadScene(id,revision,sceneId){
@@ -149,7 +149,7 @@ async function renderVideoOverview(drafts=[]){
  const suffix=scope?'&'+new URLSearchParams({work_id:scope.work,edition_id:scope.edition,episode_id:scope.episodes[0]}):'';
  const lists=await Promise.allSettled([api('/v1/jobs?type=video_generation&prompt_mode=asset&limit=6'+suffix)]);
  if(sequence!==videoOverviewSequence||draft||JSON.stringify(window.PrismSelectedWork)!==scopeKey)return;
- recent.replaceChildren();const states={queued:'排队中',running:'处理中',succeeded:'已完成',failed:'失败'};
+ recent.replaceChildren();const states={queued:'排队中',running:'处理中',succeeded:'已完成',failed:'失败',cancelled:'已取消／归档'};
  for(let index=0;index<lists.length;index++){const section=el('section','','overview-section');section.append(el('h3',index?'最近合成':'最近视频任务'));recent.append(section);const list=lists[index];if(list.status==='rejected'){section.append(el('p','读取失败：'+list.reason.message));continue;}if(!list.value.items.length){section.append(el('p',index?'当前范围还没有合成任务。':'当前范围还没有视频任务，先选择上方分镜继续制作。','muted'));continue;}
  const details=await Promise.allSettled(list.value.items.map(j=>api('/v1/jobs/'+j.id)));
  if(sequence!==videoOverviewSequence||draft||JSON.stringify(window.PrismSelectedWork)!==scopeKey)return;

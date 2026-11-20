@@ -36,7 +36,7 @@ async function show(row){
  $('jobId').value=row.id;
  for(const item of $('history').children)item.setAttribute('aria-current',String(item.dataset.jobId===row.id));$('meta').textContent=`${row.scheduling_paused?'已暂缓 / ':''}${row.status} / ${row.phase} · ${row.duration_ms===null?'':(row.duration_ms/1000)+' 秒'} ${row.error_code||''}`;
  $('raw').textContent=JSON.stringify(row,null,2);
- if(row.status==='succeeded'||row.status==='failed')await loadImageHistory();
+ if(row.status==='succeeded'||row.status==='failed'||row.status==='cancelled')await loadImageHistory();
  if(row.status==='queued'||row.status==='running'){timer=setTimeout(()=>lookup(row.id),2000);return;}
  for(const url of urls)URL.revokeObjectURL(url);urls=[];$('results').replaceChildren();
  for(const artifact of row.result?.artifacts||[]){
@@ -76,7 +76,7 @@ async function loadImageHistory(){
   const query=new URLSearchParams({limit:30,offset:historyOffset,type:'image_generation',work_id:scope.work,name_query:$('historySearch').value.trim()});if(scope.edition)query.set('edition_id',scope.edition);if(scope.episodes.length)query.set('episode_ids',scope.episodes.join(','));if(historyKind)query.set('asset_type',historyKind);
   const data=await(await api('/v1/jobs?'+query)).json();if(sequence!==historySequence||JSON.stringify(window.PrismSelectedWork)!==scopeKey)return;
   savedToken($('token').value.trim());$('history').replaceChildren();
-  const states={queued:'排队中',running:'处理中',succeeded:'成功',failed:'失败'},kinds={character:'人物',scene:'场景',prop:'道具',image:'图片'},types={full_body:'主体全身图',headshot:'头像',three_view:'三视图',reference_sheet:'完整角色参考卡',image:'单张图片'};
+  const states={queued:'排队中',running:'处理中',succeeded:'成功',failed:'失败',cancelled:'已取消／归档'},kinds={character:'人物',scene:'场景',prop:'道具',image:'图片'},types={full_body:'主体全身图',headshot:'头像',three_view:'三视图',reference_sheet:'完整角色参考卡',image:'单张图片'};
   for(const b of $('historyKinds').children){const kind=b.dataset.kind;b.textContent=({character:'人物',scene:'场景',prop:'道具'}[kind]||'全部')+'（'+(data.asset_counts?.[kind||'all']||0)+'）';b.setAttribute('aria-pressed',String(kind===historyKind));}
   for(const row of data.items){const b=document.createElement('button');b.className='history-row';b.dataset.jobId=row.id;b.setAttribute('aria-current',String($('jobId').value===row.id));b.title='任务编号：'+row.id;
    const name=document.createElement('strong');name.textContent=(row.display_title||'未命名图片')+' · '+(types[row.generation_type]||kinds[row.asset_type]||'图片');

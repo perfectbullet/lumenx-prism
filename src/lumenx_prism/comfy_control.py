@@ -1,4 +1,4 @@
-"""Persistent GPU scheduling controls and queue-protected ComfyUI cache release."""
+"""Persistent GPU scheduling controls and ComfyUI cache release (direct single-instance developer control)."""
 from uuid import uuid4
 from urllib.parse import urlsplit
 import httpx
@@ -38,6 +38,31 @@ class GPUControl:
             {'$set':{'scheduling_paused':paused,'scheduling_updated_at':utcnow()}},return_document=ReturnDocument.AFTER)
         if not row:raise ConfigError('only_queued_gpu_job_can_pause',409)
         return {'id':row['_id'],'status':row['status'],'scheduling_paused':bool(row.get('scheduling_paused'))}
+
+    def archive_job(self,id):
+        id=str(id);row=self.db.ai_jobs.find_one({'_id':id,'type':{'$in':GPU_TYPES}})
+        if not row:raise ConfigError('gpu_job_not_found',404)
+        if row['status']=='cancelled' and row.get('archived_at'):
+            return {'id':id,'status':'cancelled','already_archived':True}
+        if row['status']!='queued':raise ConfigError('only_unsubmitted_queued_job_can_archive',409)
+        executions=[row.get('execution') or {}]+row.get('executions',[])
+        if any(e.get('prompt_id') or e.get('state') in ('submitting','submitted') for e in executions) or self.db.ai_resources.find_one({'job_id':id}):
+            raise ConfigError('queued_job_already_submitted',409)
+        now=utcnow()
+        saved=self.db.ai_jobs.find_one_and_update({'_id':id,'status':'queued',
+            'execution':row.get('execution'),'executions':row.get('executions')},
+            {'$set':{'status':'cancelled','phase':'archived','archived_at':now,'finished_at':now,
+                'cancellation_reason':'developer_cleanup','scheduling_paused':True,'lease_until':None}},
+            return_document=ReturnDocument.AFTER)
+        if not saved:raise ConfigError('only_unsubmitted_queued_job_can_archive',409)
+        return {'id':id,'status':'cancelled','already_archived':False}
+
+    def archive_jobs(self,ids):
+        result={'archived':[],'skipped':[]}
+        for id in dict.fromkeys(str(x) for x in ids):
+            try:self.archive_job(id);result['archived'].append(id)
+            except ConfigError as e:result['skipped'].append({'id':id,'reason':str(e)})
+        return result
 
 class ComfyControl:
     def __init__(self,db,client_factory=None):
@@ -113,6 +138,17 @@ class ComfyControl:
     def free(self,instance_id=None):
         instances=self.instances();targets=[i for i in instances if instance_id is None or i['id']==str(instance_id) or str(instance_id) in i.get('model_config_ids',[])]
         if not targets:raise ConfigError('comfy_instance_not_found',404)
+        if instance_id is not None:
+            # Developer action: deliver /free without queue, scheduler or resource gates.
+            # ComfyUI decides when/how it can actually reclaim the allocation.
+            released=[]
+            try:
+                for target in targets:
+                    self.request(target,'POST','/free',json={'unload_models':True,'free_memory':True})
+                    released.append(target['id'])
+            except Exception:raise ConfigError('comfy_cache_release_unavailable',503) from None
+            return {'status':'requested','instances':released,
+                'note':'已直接向此实例发送模型卸载与缓存释放请求；实际回收由ComfyUI处理，请刷新显存确认。队列调度状态未改变。'}
         token=str(uuid4());stamp=utcnow()
         owned=self.gpu.collection.find_one_and_update({'_id':'gpu','paused':True,'maintenance':None},
             {'$set':{'maintenance':{'token':token,'started_at':stamp}}},return_document=ReturnDocument.AFTER)
