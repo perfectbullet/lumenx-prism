@@ -1,5 +1,9 @@
 # LumenX Prism
 
+## TeleStyle风格化微服务方案
+
+[Prism接入与算法组交付方案](docs/telestyle-service-plan.md)说明服务边界、异步API、开发测试页面和分阶段验收。当前为待审阅方案，尚未实施；不代表已有TeleStyle生成接口。
+
 ## 视频测试用例管理
 
 独立页面 `/tools/video-test-cases` 使用现有 `lumenx_prism.video_test_cases` 集合保存风格迁移样例，
