@@ -416,6 +416,65 @@ def image_sample_detail(sample_id: UUID, response: Response, samples=Depends(get
 
 
 # Short-film planning and H3 video production. Existing contracts remain unchanged.
+from .video_test_cases import VideoTestCases, CaseEdit, CaseCreate, CaseReference
+
+
+def get_video_test_cases(history=Depends(get_history)):
+    if history is None:
+        raise HTTPException(503, detail={'code': 'model_database_not_configured'})
+    return VideoTestCases(history.client['lumenx_prism'])
+
+
+def video_case_operation(operation):
+    try:
+        return operation()
+    except ConfigError as exc:
+        raise HTTPException(exc.status, detail={'code': exc.code}) from None
+    except Exception:
+        raise HTTPException(503, detail={'code': 'video_test_case_store_unavailable'}) from None
+
+
+@app.get('/tools/video-test-cases', include_in_schema=False)
+def video_test_cases_page():
+    return console_page('video-test-cases.html')
+
+
+@app.get('/v1/video-test-cases', dependencies=[Depends(require_service_auth)])
+def video_case_list(response: Response, project: Literal['idv2v', 'telestyle', 's12', 'manual'] | None = None,
+                    suite: Literal['basic', 'extended', 'integration', 'showcase'] | None = None,
+                    status: Literal['needs_data', 'needs_review', 'ready'] | None = None,
+                    q: str = Query('', max_length=200), limit: int = Query(50, ge=1, le=100),
+                    offset: int = Query(0, ge=0, le=10000), cases=Depends(get_video_test_cases)):
+    response.headers['Cache-Control'] = 'no-store'
+    return video_case_operation(lambda: cases.list(project=project, suite=suite, status=status,
+                                                    q=q, limit=limit, offset=offset))
+
+
+@app.post('/v1/video-test-cases', status_code=201, dependencies=[Depends(require_service_auth)])
+def video_case_create(payload: CaseCreate, response: Response, cases=Depends(get_video_test_cases), media=Depends(get_media)):
+    response.headers['Cache-Control'] = 'no-store'
+    return video_case_operation(lambda: cases.create(payload, media))
+
+
+@app.get('/v1/video-test-cases/{case_id}', dependencies=[Depends(require_service_auth)])
+def video_case_detail(case_id: UUID, response: Response, cases=Depends(get_video_test_cases)):
+    response.headers['Cache-Control'] = 'no-store'
+    return video_case_operation(lambda: cases.get(str(case_id)))
+
+
+@app.put('/v1/video-test-cases/{case_id}', dependencies=[Depends(require_service_auth)])
+def video_case_edit(case_id: UUID, payload: CaseEdit, response: Response, cases=Depends(get_video_test_cases)):
+    response.headers['Cache-Control'] = 'no-store'
+    return video_case_operation(lambda: cases.edit(str(case_id), payload))
+
+
+@app.post('/v1/video-test-cases/{case_id}/reference', dependencies=[Depends(require_service_auth)])
+def video_case_reference(case_id: UUID, payload: CaseReference, response: Response,
+                         cases=Depends(get_video_test_cases), media=Depends(get_media)):
+    response.headers['Cache-Control'] = 'no-store'
+    return video_case_operation(lambda: cases.attach_reference(str(case_id), payload, media))
+
+
 from .production_schemas import BoardInput, DraftInput, VideoInput, AssemblyInput, BoardContent
 from .production_jobs import ProductionJobs
 from .storyboards import Drafts, compile_video

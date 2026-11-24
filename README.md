@@ -1,5 +1,29 @@
 # LumenX Prism
 
+## 视频测试用例管理
+
+独立页面 `/tools/video-test-cases` 使用现有 `lumenx_prism.video_test_cases` 集合保存风格迁移样例，
+媒体复用 Prism 的 `ai_media` 和本地媒体目录。支持来源/用途/准备状态筛选、原片与首帧预览、
+原始提示词及模型适配稿、演示结果、人工检查意见、新增上传与首帧替换、JSON清单导出。
+页面只准备数据，不提交模型任务，不写作品或正式资产，也不修改模型配置。
+
+每条用例保留原始提示词、SHA-256、文件来源及派生片段的右开帧区间。
+随项目提供的结果只作演示；并排展示视频标为待整理素材。人工确认与数据缺口共同决定准备状态，
+不是模型效果通过状态。编辑使用 `expected_revision` 防止覆盖其他人的修改，修订记录保存在用例文档中。
+
+接口沿用服务鉴权及 `Cache-Control: no-store`：
+
+- `GET /v1/video-test-cases`：列表，可按 `project`、`suite`、`status`、`q` 筛选和分页。
+- `POST /v1/video-test-cases`：引用已上传的 Prism 视频/图片创建用例。
+- `GET /v1/video-test-cases/{id}`：完整输入、准备稿、来源及缺口。
+- `PUT /v1/video-test-cases/{id}`：保存目标、各模型提示词与人工检查。
+- `POST /v1/video-test-cases/{id}/reference`：补充或替换首帧，重置参考图与意图检查。
+
+用 Prism 自身环境运行 `PYTHONPATH=src python scripts/import_video_test_cases.py` 先盘点；
+加 `--apply` 后显式导入 ID-V2V、TeleStyle 和 S12 数据。可用 `--idv2v-root`、`--telestyle-root`、
+`--s12-references` 指定素材位置。原始项目文件不修改，导入的媒体按内容复用；再次导入保留手动修改。
+S12 参考帧约定为 `shot0` 至 `shot4` 下的 `stylized_first_frame.png`，缺失时明确标为待补数据。
+
 最新统一接口文档：[Prism API 接口文档](docs/api-reference.md)（2026-11-12）；机器定义：[OpenAPI 快照](docs/prism-openapi.json)。
 
 独立 AI 效果服务。已提供剧本与制作规划、作品素材、图片生成、H3 视频生成与合并，以及人物一致性检测和单人物校准候选。能力范围见 [产品接口概览](docs/prism-product-api.md)。

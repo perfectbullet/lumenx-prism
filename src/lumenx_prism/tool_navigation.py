@@ -11,6 +11,7 @@ TOOL_LINKS = (
     ('/tools/images', '图像制作台'),
     ('/tools/prompt-images', '提示词生图'),
     ('/tools/video-frames', '视频抽帧与切分'),
+    ('/tools/video-test-cases', '视频测试用例'),
     ('/tools/storyboards', '分镜制作台'),
     ('/tools/videos', '视频制作台'),
     ('/tools/h3-t2v', 'T2V'),
