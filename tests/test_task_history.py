@@ -28,7 +28,7 @@ def history(monkeypatch):
             row={'_id':str(uuid4()),'type':kind,'status':status,'phase':'test',
                  'request':{'name':'夜间批测 · '+str(i),'source_video_media_id':str(uuid4()),'stylized_first_frame_media_id':str(uuid4()),'first_frame_aligned':True},'quality_status':quality,
                  'created_at':start+timedelta(days=i),'model_config':{},
-                 'source_spec':{},'effective_parameters':{},'result':None}
+                 'source_spec':{'width':480,'height':832},'effective_parameters':{},'result':None}
             if reviewed:row['reviewed_at']=start+timedelta(days=10)
             db.ai_jobs.insert_one(row);rows[kind].append(row)
     with TestClient(app) as client:yield client,db,rows
