@@ -48,9 +48,9 @@ def refresh_many(db,ids,client_factory=None):
         try:
             from .h3_versions import apply_pending
             apply_pending(db,str(id))
-            row=db.ai_jobs.find_one({'_id':str(id),'type':{'$in':['image_generation','video_generation']}})
+            row=db.ai_jobs.find_one({'_id':str(id),'type':{'$in':['image_generation','video_generation','video_style_transfer','idv2v_video_generation','remake_video_generation']}})
             if not row or (row.get('execution_timing') or {}).get('complete'):continue
-            executions=row.get('executions',[]) if row['type']=='image_generation' else [row.get('execution') or {}]
+            executions=row.get('windows',[]) if row['type']=='idv2v_video_generation' else row.get('executions',[]) if row['type']=='image_generation' else [row.get('execution') or {}]
             pids=list(dict.fromkeys(e.get('prompt_id') for e in executions if e.get('prompt_id')))
             if not pids:continue
             config=db.model_comfigs.find_one({'_id':row.get('model_config',{}).get('id')})
@@ -66,7 +66,7 @@ def refresh_many(db,ids,client_factory=None):
                     response=client.get('/history/'+pid);response.raise_for_status()
                     timing=from_history(response.json().get(pid))
                     if timing:parts.append({'prompt_id':pid,**timing})
-            timing=aggregate(parts,row['request'].get('batch_size',1) if row['type']=='image_generation' else 1)
+            timing=aggregate(parts,len(executions) if row['type']=='idv2v_video_generation' else row['request'].get('batch_size',1) if row['type']=='image_generation' else 1)
             if timing:db.ai_jobs.update_one({'_id':str(id),'attempt':row.get('attempt',0),'input_revision':row.get('input_revision')}, {'$set':{'execution_timing':timing}})
         except Exception:pass
         finally:

@@ -48,6 +48,12 @@ class ModelConfigInput(BaseModel):
             ImageParameters.model_validate(parameters)
         if self.kind == 'video' and self.provider == 'comfyui':
             from .production_schemas import VideoParameters
+            if self.model == 'viggle-remake-edit':
+                from .remake import Parameters as VideoParameters
+            if self.model == 'id-v2v':
+                from .idv2v import Parameters as VideoParameters
+            if self.model == 'telestyle-video':
+                from .style_transfer import StyleParameters as VideoParameters
             parameters=dict(self.parameters)
             if self.comfyui_api_config_id:parameters.setdefault('resource_group','instance-reference')
             VideoParameters.model_validate(parameters)

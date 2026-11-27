@@ -1,4 +1,5 @@
 """Run: uvicorn lumenx_prism.api:app --app-dir src --host 127.0.0.1 --port 17178."""
+from .api_contracts import contract
 import os
 import secrets
 import time
@@ -276,7 +277,7 @@ def submit_entity_job(payload: EntityExtractionRequest, response: Response,
 def list_jobs(response: Response, background_tasks:BackgroundTasks, limit: int = Query(20, ge=1, le=100),
               offset: int = Query(0, ge=0, le=10000),
               status: Literal['queued', 'running', 'succeeded', 'failed', 'cancelled'] | None = None,
-              job_type: Literal['entity_extraction', 'image_generation','storyboard_generation','video_generation','video_assembly','image_polish','script_planning','work_breakdown','work_entities','identity_detection','identity_calibration'] | None = Query(None, alias='type'),
+              job_type: Literal['entity_extraction', 'image_generation','storyboard_generation','video_generation','video_style_transfer','idv2v_control_preparation','idv2v_video_generation','remake_video_generation','video_assembly','image_polish','script_planning','work_breakdown','work_entities','identity_detection','identity_calibration'] | None = Query(None, alias='type'),
               draft_id: UUID | None = None, revision: int | None = Query(None,ge=1),
               work_id: UUID | None = None, edition_id: UUID | None = None, episode_id: str | None = None, episode_ids: str | None = None,
               asset_type: Literal['character','scene','prop','image'] | None = None, name_query: str | None = Query(None,max_length=100),
@@ -293,14 +294,14 @@ def list_jobs(response: Response, background_tasks:BackgroundTasks, limit: int =
 @app.get('/v1/gpu/jobs/history',dependencies=[Depends(require_service_auth)])
 def gpu_job_history(response:Response,background_tasks:BackgroundTasks,limit:int=Query(20,ge=1,le=100),offset:int=Query(0,ge=0,le=10000),
                     status:Literal['succeeded','failed','cancelled'] | None=None,
-                    job_type:Literal['image_generation','video_generation'] | None=Query(None,alias='type'),
+                    job_type:Literal['image_generation','video_generation','video_style_transfer','idv2v_control_preparation','idv2v_video_generation','remake_video_generation'] | None=Query(None,alias='type'),
                     name_query:str | None=Query(None,max_length=100),jobs=Depends(get_jobs)):
     response.headers['Cache-Control']='no-store'
     rows=job_operation(lambda:jobs.list(limit,offset,status,job_type,name_query=name_query,gpu_history=True))
     background_tasks.add_task(refresh_execution_times,jobs.collection.database,[j['id'] for j in rows['items']])
     return rows
 
-@app.get('/v1/jobs/{job_id}', dependencies=[Depends(require_service_auth)])
+@app.get('/v1/jobs/{job_id}', dependencies=[Depends(require_service_auth)], **contract('GET', '/v1/jobs/{job_id}'))
 def job_detail(job_id: UUID, response: Response, request: Request, background_tasks:BackgroundTasks, jobs=Depends(get_jobs)):
     response.headers['Cache-Control'] = 'no-store'
     background_tasks.add_task(refresh_execution_times,jobs.collection.database,[str(job_id)])
@@ -344,7 +345,7 @@ def bind_image_model(config_id: UUID,response: Response,configs=Depends(get_mode
     return config_operation(lambda:configs.bind_image_model(str(config_id)))
 
 
-@app.post('/v1/images/generate/jobs',status_code=202,dependencies=[Depends(require_service_auth)])
+@app.post('/v1/images/generate/jobs',status_code=202,dependencies=[Depends(require_service_auth)], **contract('POST', '/v1/images/generate/jobs'))
 def submit_image_job(payload: ImageRequest,response: Response,request: Request,
                      idempotency_key: str=Header(min_length=1,max_length=128),
                      jobs=Depends(get_jobs),configs=Depends(get_model_configs),media=Depends(get_media)):
@@ -369,7 +370,7 @@ def preview_image(payload: ImageRequest,response: Response):
             'style_snapshot':{'mode':'raw','effective_style':''} if payload.prompt_mode=='raw' else adapt_visual_style(payload.style, payload.asset_type)}
 
 
-@app.post('/v1/media',status_code=201,dependencies=[Depends(require_service_auth)])
+@app.post('/v1/media',status_code=201,dependencies=[Depends(require_service_auth)], **contract('POST', '/v1/media'))
 def upload_image(response: Response,file: UploadFile=File(...),media=Depends(get_media)):
     content=file.file.read(MAX_BYTES+1)
     row=config_operation(lambda:media.put(content))
@@ -377,7 +378,7 @@ def upload_image(response: Response,file: UploadFile=File(...),media=Depends(get
     return row | {'download_url':os.getenv('PRISM_PUBLIC_BASE_URL','').rstrip('/')+'/v1/media/'+row['id']+'/download'}
 
 
-@app.get('/v1/media/{media_id}/download',dependencies=[Depends(require_service_auth)])
+@app.get('/v1/media/{media_id}/download',dependencies=[Depends(require_service_auth)], **contract('GET', '/v1/media/{media_id}/download'))
 def download_image(media_id: UUID,media=Depends(get_media)):
     row,path=config_operation(lambda:media.get(str(media_id)))
     return FileResponse(path,media_type=row['mime_type'],headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
@@ -439,36 +440,37 @@ def video_test_cases_page():
     return console_page('video-test-cases.html')
 
 
-@app.get('/v1/video-test-cases', dependencies=[Depends(require_service_auth)])
+@app.get('/v1/video-test-cases', dependencies=[Depends(require_service_auth)], **contract('GET', '/v1/video-test-cases'))
 def video_case_list(response: Response, project: Literal['idv2v', 'telestyle', 's12', 'manual'] | None = None,
                     suite: Literal['basic', 'extended', 'integration', 'showcase'] | None = None,
                     status: Literal['needs_data', 'needs_review', 'ready'] | None = None,
+                    input_status: Literal['needs_source', 'needs_style', 'needs_frame', 'ready'] | None = None,
                     q: str = Query('', max_length=200), limit: int = Query(50, ge=1, le=100),
                     offset: int = Query(0, ge=0, le=10000), cases=Depends(get_video_test_cases)):
     response.headers['Cache-Control'] = 'no-store'
-    return video_case_operation(lambda: cases.list(project=project, suite=suite, status=status,
+    return video_case_operation(lambda: cases.list(project=project, suite=suite, status=status, input_status=input_status,
                                                     q=q, limit=limit, offset=offset))
 
 
-@app.post('/v1/video-test-cases', status_code=201, dependencies=[Depends(require_service_auth)])
+@app.post('/v1/video-test-cases', status_code=201, dependencies=[Depends(require_service_auth)], **contract('POST', '/v1/video-test-cases'))
 def video_case_create(payload: CaseCreate, response: Response, cases=Depends(get_video_test_cases), media=Depends(get_media)):
     response.headers['Cache-Control'] = 'no-store'
     return video_case_operation(lambda: cases.create(payload, media))
 
 
-@app.get('/v1/video-test-cases/{case_id}', dependencies=[Depends(require_service_auth)])
+@app.get('/v1/video-test-cases/{case_id}', dependencies=[Depends(require_service_auth)], **contract('GET', '/v1/video-test-cases/{case_id}'))
 def video_case_detail(case_id: UUID, response: Response, cases=Depends(get_video_test_cases)):
     response.headers['Cache-Control'] = 'no-store'
     return video_case_operation(lambda: cases.get(str(case_id)))
 
 
-@app.put('/v1/video-test-cases/{case_id}', dependencies=[Depends(require_service_auth)])
+@app.put('/v1/video-test-cases/{case_id}', dependencies=[Depends(require_service_auth)], **contract('PUT', '/v1/video-test-cases/{case_id}'))
 def video_case_edit(case_id: UUID, payload: CaseEdit, response: Response, cases=Depends(get_video_test_cases)):
     response.headers['Cache-Control'] = 'no-store'
     return video_case_operation(lambda: cases.edit(str(case_id), payload))
 
 
-@app.post('/v1/video-test-cases/{case_id}/reference', dependencies=[Depends(require_service_auth)])
+@app.post('/v1/video-test-cases/{case_id}/reference', dependencies=[Depends(require_service_auth)], **contract('POST', '/v1/video-test-cases/{case_id}/reference'))
 def video_case_reference(case_id: UUID, payload: CaseReference, response: Response,
                          cases=Depends(get_video_test_cases), media=Depends(get_media)):
     response.headers['Cache-Control'] = 'no-store'
@@ -956,7 +958,7 @@ from .video_frames import FrameRequest
 def video_frames_page():
     return console_page('video-frames.html')
 
-@app.post('/v1/video-frames/media', status_code=201, dependencies=[Depends(require_service_auth)])
+@app.post('/v1/video-frames/media', status_code=201, dependencies=[Depends(require_service_auth)], **contract('POST', '/v1/video-frames/media'))
 def upload_frame_video(response: Response, file: UploadFile=File(...), media=Depends(get_media)):
     from .video_frames import upload_video
     from .h3_reference_media import LIMITS
@@ -964,7 +966,7 @@ def upload_frame_video(response: Response, file: UploadFile=File(...), media=Dep
     response.headers['Cache-Control']='no-store'
     return config_operation(lambda:upload_video(media,content,file.filename))
 
-@app.post('/v1/video-frames/extract', status_code=201, dependencies=[Depends(require_service_auth)])
+@app.post('/v1/video-frames/extract', status_code=201, dependencies=[Depends(require_service_auth)], **contract('POST', '/v1/video-frames/extract'))
 def extract_video_frame(payload: FrameRequest, response: Response, media=Depends(get_media)):
     from .video_frames import extract_frame
     response.headers['Cache-Control']='no-store'
@@ -988,15 +990,15 @@ def archive_gpu_jobs(payload:ArchiveGPUJobsRequest,jobs=Depends(get_jobs)):
 
 from .video_split import ContextRequest, PreviewRequest, VideoToolRequest, VideoToolJobs
 
-@app.get('/v1/video-tools/videos', dependencies=[Depends(require_service_auth)])
+@app.get('/v1/video-tools/videos', dependencies=[Depends(require_service_auth)], **contract('GET', '/v1/video-tools/videos'))
 def video_tool_sources(response:Response, q:str=Query('',max_length=200),
-                       source:Literal['upload','video_generation','video_assembly','identity_detection','identity_calibration','video_split']|None=None,
+                       source:Literal['upload','video_generation','video_style_transfer','idv2v_control_preparation','idv2v_video_generation','remake_video_generation','video_assembly','identity_detection','identity_calibration','video_split']|None=None,
                        limit:int=Query(20,ge=1,le=100), offset:int=Query(0,ge=0,le=10000), media=Depends(get_media)):
     from .video_split import list_videos
     response.headers['Cache-Control']='no-store'
     return config_operation(lambda:list_videos(media,q,source,limit,offset))
 
-@app.post('/v1/video-tools/jobs', status_code=202, dependencies=[Depends(require_service_auth)])
+@app.post('/v1/video-tools/jobs', status_code=202, dependencies=[Depends(require_service_auth)], **contract('POST', '/v1/video-tools/jobs'))
 def submit_video_tool_job(payload:VideoToolRequest,response:Response,
                           idempotency_key:str=Header(min_length=1,max_length=128),media=Depends(get_media)):
     response.headers['Cache-Control']='no-store'
@@ -1004,19 +1006,35 @@ def submit_video_tool_job(payload:VideoToolRequest,response:Response,
     response.headers['Location']='/v1/video-tools/jobs/'+result['id']
     return result
 
-@app.get('/v1/video-tools/jobs/{job_id}', dependencies=[Depends(require_service_auth)])
+@app.get('/v1/video-tools/jobs/{job_id}', dependencies=[Depends(require_service_auth)], **contract('GET', '/v1/video-tools/jobs/{job_id}'))
 def video_tool_job(job_id:UUID,response:Response,media=Depends(get_media)):
     response.headers['Cache-Control']='no-store'
     return config_operation(lambda:VideoToolJobs(media).get(job_id))
 
-@app.post('/v1/video-tools/context', dependencies=[Depends(require_service_auth)])
+@app.post('/v1/video-tools/context', dependencies=[Depends(require_service_auth)], **contract('POST', '/v1/video-tools/context'))
 def video_tool_context(payload:ContextRequest,response:Response,media=Depends(get_media)):
     from .video_split import context
     response.headers['Cache-Control']='no-store'
     return config_operation(lambda:context(media,payload))
 
-@app.post('/v1/video-tools/previews', dependencies=[Depends(require_service_auth)])
+@app.post('/v1/video-tools/previews', dependencies=[Depends(require_service_auth)], **contract('POST', '/v1/video-tools/previews'))
 def video_tool_previews(payload:PreviewRequest,response:Response,media=Depends(get_media)):
     from .video_split import previews
     response.headers['Cache-Control']='no-store'
     return config_operation(lambda:previews(media,payload))
+
+
+from .style_transfer_api import router as style_transfer_router
+app.include_router(style_transfer_router)
+
+from .video_style_plan_api import router as video_style_plan_router
+app.include_router(video_style_plan_router)
+
+from .video_composition_api import router as video_composition_router
+app.include_router(video_composition_router)
+
+from .idv2v_api import router as idv2v_router
+app.include_router(idv2v_router)
+
+from .remake_api import router as remake_router
+app.include_router(remake_router)

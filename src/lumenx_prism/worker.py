@@ -30,6 +30,16 @@ class Worker:
         self.media=media
         self.production_worker=None
         self.image_worker = None
+        self.style_worker = None
+        self.idv2v_worker = None
+        self.remake_worker = None
+        if media is not None and capabilities in ('all', 'gpu', 'video'):
+            from .remake_worker import RemakeWorker
+            self.remake_worker=RemakeWorker(jobs,configs,media,self.worker_id,lease_seconds)
+            from .idv2v_worker import IDV2VWorker
+            self.idv2v_worker=IDV2VWorker(jobs,configs,media,self.worker_id,lease_seconds)
+            from .style_transfer_worker import StyleWorker
+            self.style_worker=StyleWorker(jobs,configs,media,self.worker_id,lease_seconds)
         if media is not None and capabilities != 'image':
             from .production_worker import ProductionWorker
             kinds = []
@@ -51,6 +61,9 @@ class Worker:
         self.jobs.recover_expired()
         self.jobs.mirror_attempts()
         if self.media is not None and self.handles_text:
+            from .video_composition import CompositionJobs
+            if CompositionJobs(self.media).run_once():
+                return True
             from .video_split import VideoToolJobs
             if VideoToolJobs(self.media).run_once():
                 return True
@@ -58,6 +71,9 @@ class Worker:
             advance_batches(self.jobs.collection.database,self.configs,self.media)
         job = self.jobs.claim(self.worker_id, self.lease_seconds) if self.handles_text else None
         if not job:
+            if self.remake_worker and self.remake_worker.run_once():return True
+            if self.idv2v_worker and self.idv2v_worker.run_once():return True
+            if self.style_worker and self.style_worker.run_once():return True
             if self.production_worker and self.production_worker.run_once():return True
             return self.image_worker.run_once() if self.image_worker else False
         done, lost = threading.Event(), threading.Event()

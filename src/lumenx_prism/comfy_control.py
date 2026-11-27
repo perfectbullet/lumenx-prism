@@ -7,7 +7,7 @@ from pymongo.errors import DuplicateKeyError
 from .jobs import utcnow
 from .model_configs import ConfigError
 
-GPU_TYPES=['image_generation','video_generation']
+GPU_TYPES=['image_generation','video_generation','video_style_transfer','idv2v_control_preparation','idv2v_video_generation','remake_video_generation']
 
 class GPUControl:
     def __init__(self,db): self.db=db;self.collection=db['ai_runtime_controls']
@@ -45,12 +45,12 @@ class GPUControl:
         if row['status']=='cancelled' and row.get('archived_at'):
             return {'id':id,'status':'cancelled','already_archived':True}
         if row['status']!='queued':raise ConfigError('only_unsubmitted_queued_job_can_archive',409)
-        executions=[row.get('execution') or {}]+row.get('executions',[])
-        if any(e.get('prompt_id') or e.get('state') in ('submitting','submitted') for e in executions) or self.db.ai_resources.find_one({'job_id':id}):
+        executions=[row.get('execution') or {}]+row.get('executions',[])+row.get('windows',[])
+        if row.get('process_intent') or any(e.get('prompt_id') or e.get('state') in ('submitting','submitted') for e in executions) or self.db.ai_resources.find_one({'job_id':id}):
             raise ConfigError('queued_job_already_submitted',409)
         now=utcnow()
         saved=self.db.ai_jobs.find_one_and_update({'_id':id,'status':'queued',
-            'execution':row.get('execution'),'executions':row.get('executions')},
+            'execution':row.get('execution'),'executions':row.get('executions'),'windows':row.get('windows'),'process_intent':row.get('process_intent')},
             {'$set':{'status':'cancelled','phase':'archived','archived_at':now,'finished_at':now,
                 'cancellation_reason':'developer_cleanup','scheduling_paused':True,'lease_until':None}},
             return_document=ReturnDocument.AFTER)
@@ -104,11 +104,11 @@ class ComfyControl:
         prompt_id=str(record[1]);extra=record[3] if len(record)>3 and isinstance(record[3],dict) else {}
         token=extra.get('prism_submission_id');task={'prompt_id':prompt_id,'state':state,'origin':'external'}
         candidates=list(self.db.ai_jobs.find({'type':{'$in':GPU_TYPES},'$or':[
-            {'execution.prompt_id':prompt_id},{'executions.prompt_id':prompt_id},{'retry_events.execution.prompt_id':prompt_id}]}).limit(2))
+            {'windows.prompt_id':prompt_id},{'execution.prompt_id':prompt_id},{'executions.prompt_id':prompt_id},{'retry_events.execution.prompt_id':prompt_id}]}).limit(2))
         if not candidates and isinstance(token,str):
             candidate=self.db.ai_jobs.find_one({'_id':token.split(':',1)[0],'type':{'$in':GPU_TYPES}})
             if candidate:
-                executions=[candidate.get('execution') or {}]+candidate.get('executions',[])+[e.get('execution') or {} for e in candidate.get('retry_events',[])]
+                executions=[candidate.get('execution') or {}]+candidate.get('executions',[])+candidate.get('windows',[])+[e.get('execution') or {} for e in candidate.get('retry_events',[])]
                 if any(e.get('submission_id')==token for e in executions):candidates=[candidate]
         if len(candidates)==1:
             job=candidates[0];request=job.get('request',{});task.update(origin='prism',prism_job_id=job['_id'],

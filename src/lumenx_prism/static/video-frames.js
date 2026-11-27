@@ -2,7 +2,7 @@
 (() => {
     const $ = id => document.getElementById(id), savedKey = 'prism.videoTools.pending';
     let media = null, busy = false, cuts = [], videoURL = null, imageURL = null, contextURLs = [], exportURLs = [], previewURLs = [], previewSeq = 0, previewTimer = null, contextSeq = 0, librarySeq = 0, offset = 0, contextCut = null, pollTimer = null, pending = null, activeJob = null, sourceLabel = '', lastJob = null;
-    const labels = { upload: '上传视频／素材', video_generation: '视频生成', video_assembly: '合成视频', identity_detection: '检测结果', identity_calibration: '校准候选', video_split: '切分片段' };
+    const labels = { upload: '上传视频／素材', video_generation: '视频生成', video_style_transfer: '视频风格迁移', video_assembly: '合成视频', identity_detection: '检测结果', identity_calibration: '校准候选', video_split: '切分片段' };
     const errors = { video_too_many_cuts: '切点超过100个，请提高阈值或增加最短片段时长', video_tool_limits_exceeded: '视频超过12分钟、20000帧或尺寸限制', video_tool_size_exceeded: '已有视频超过1 GiB', video_timestamps_invalid: '视频时间戳无效，暂不能精确切分', video_cut_out_of_range: '切点超出视频帧范围', video_even_dimensions_required: '当前精确 MP4 导出需要宽高均为偶数', media_file_unavailable: '原媒体文件不可用', media_content_changed: '原视频内容已变化，请重新选择', video_tool_processing_failed: '视频处理失败，请检查服务日志', video_split_frame_count_mismatch: '导出帧数校验未通过，未发布本次结果' };
     try {
         $('token').value = sessionStorage.getItem('prism.images.serviceToken') || '';

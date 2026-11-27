@@ -57,7 +57,7 @@ def test_incomplete_inputs_cannot_become_ready_by_ticking_checks(repo):
     row = seed(repo, references=[], prompts={'idv2v': 'original', 'remake': '', 'ltx': ''})
     result = repo.edit(row['id'], edit(row, remake_prompt='', ltx_prompt=''))
     assert result['preparation_status'] == 'needs_data'
-    assert len(result['data_gaps']) == 3
+    assert len(result['data_gaps']) == 2
     only_end = seed(repo, 'end-only', references=[{'role': 'keyframe', 'media': {'id': str(uuid4())}}])
     assert only_end['preparation_status'] == 'needs_data'
 
@@ -73,7 +73,7 @@ def test_model_adaptation_plan_keeps_source_frames_and_rates_explicit(repo):
     row = seed(repo, source_media={'id': str(uuid4()), 'kind': 'video', 'frame_count': 116, 'fps': '24/1'})
     plans = {p['model']: p['instructions'] for p in row['model_preparation']}
     assert '124计算帧' in plans['Viggle Remake'] and '裁回116帧' in plans['Viggle Remake']
-    assert '121计算帧' in plans['LTX-2.5']
+    assert set(plans)=={'TeleStyle Video','Viggle Remake','ID-V2V'}
     slow = seed(repo, 'ten-fps', source_media={'id': str(uuid4()), 'kind': 'video', 'frame_count': 34, 'fps': '10/1'})
     assert '重采样到24fps' in slow['model_preparation'][1]['instructions']
     assert slow['source_media']['frame_count'] == 34

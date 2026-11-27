@@ -1,0 +1,12 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>风格样例库 · LumenX Prism</title><link rel="stylesheet" href="/static/entities.css"><link rel="stylesheet" href="/static/style-explorer.css?v=20261124-image-actions">
+<script src="/static/video-style-library.js?v=20261124-image-actions" defer></script></head><body><main>
+<header class="page-header"><div><div class="eyebrow">LUMENX PRISM / STYLE LIBRARY</div><h1>风格样例库</h1><p class="subtitle">先看画风，再用你的视频画面试图。示意图与实际转换结果分别保留。</p></div><nav></nav></header>
+<section class="card style-library-tools"><label>服务令牌<input id="token" type="password" autocomplete="off"></label><button id="refresh">连接 / 刷新</button>
+<label>视频用例<select id="caseChoice"><option value="">选择用例后可创建风格方案</option></select></label>
+<label>分类<select id="category"><option value="">全部分类</option></select></label>
+<label class="style-search">搜索<input id="search" type="search" placeholder="风格、特点或适用题材"></label></section>
+<p id="libraryStatus" class="style-library-count" role="status" aria-live="polite">正在读取风格…</p>
+<div id="styleGallery" class="style-gallery"></div>
+<dialog id="styleDetail" class="style-preview-dialog"><div class="section-head"><h2 id="styleTitle"></h2><button id="closeDetail">关闭</button></div><img id="styleImage" alt="风格示意图"><p id="styleDescription"></p><p id="styleTags" class="hint"></p><details><summary>用于图像风格化的表现词</summary><pre id="stylePrompt"></pre></details><p class="hint">配图用于选择方向，不是当前视频的目标首帧；进入用例后用Qwen-Image 2.1生成对应候选。</p><button id="makeImage">用于制作图片</button> <button id="copyPrompt">复制提示词</button> <span id="detailStatus" role="status" aria-live="polite"></span> <button id="useStyle" class="primary">用于选中的视频用例</button></dialog>
+</main></body></html>

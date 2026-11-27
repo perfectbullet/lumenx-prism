@@ -29,7 +29,7 @@ class Jobs:
     @staticmethod
     def public(row):
         fields = ('type','schema_version','status','phase','created_at','started_at','finished_at',
-                  'error_context','duration_ms','request','effective_prompt','prompt_sha256','model_config','provider',
+                  'error_context','cache_cleanup','cache_admission','duration_ms','request','effective_prompt','prompt_sha256','model_config','provider',
                   'requested_model','result','error_code','actual_model','usage','text_preview','text_length',
                   'calibration_state','calibration_choice','waiting_reason','memory_wait','execution_timing','input_revision','pending_input_revision','retry_count','last_retry_at','retry_mode','attempt','worker_id','lease_until','negative_prompt','reference_snapshot','workflow_snapshot',
                   'prompt_mode','shot_id','board_title','scene_id','asset_type','generation_type','display_title','source_context','prompt_version','skill_revision','style_snapshot','scheduling_paused','archived_at','cancellation_reason')
@@ -79,7 +79,7 @@ class Jobs:
         if job_type: query['type'] = job_type
         if scheduling_paused is not None:query['scheduling_paused']=True if scheduling_paused else {'$ne':True}
         if gpu_history:
-            query['type']=job_type if job_type in ('image_generation','video_generation') else {'$in':['image_generation','video_generation']}
+            query['type']=job_type if job_type in ('image_generation','video_generation','video_style_transfer','idv2v_control_preparation','idv2v_video_generation','remake_video_generation') else {'$in':['image_generation','video_generation','video_style_transfer','idv2v_control_preparation','idv2v_video_generation','remake_video_generation']}
             query['status']=status if status in ('succeeded','failed','cancelled') else {'$in':['succeeded','failed','cancelled']}
         if video_mode=='director_ref2va':
             query['request.engine']={'$ne':'standalone'};query['request.prompt_mode']='raw'

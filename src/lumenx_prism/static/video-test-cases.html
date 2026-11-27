@@ -1,26 +1,27 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>视频测试用例 · LumenX Prism</title>
-<link rel="stylesheet" href="/static/entities.css"><link rel="stylesheet" href="/static/video-test-cases.css?v=20261124">
-<script src="/static/video-test-cases.js?v=20261124" defer></script></head>
+<link rel="stylesheet" href="/static/entities.css"><link rel="stylesheet" href="/static/video-test-cases.css?v=20261125-inputs">
+<link rel="stylesheet" href="/static/style-explorer.css?v=20261126-inline-review">
+<script src="/static/request-utils.js" defer></script><script src="/static/video-style-plans.js?v=20261126-inline-review" defer></script>
+<script src="/static/video-test-cases.js?v=20261126-inline-review" defer></script></head>
 <body><main>
-<header class="page-header"><div><div class="eyebrow">LUMENX PRISM / VIDEO LAB</div><h1>视频测试用例</h1><p class="subtitle">整理共同输入、目标参考与检查意见，为风格迁移对比准备数据。</p></div><nav></nav></header>
-<section class="card case-toolbar"><label>服务令牌<input id="token" type="password" autocomplete="off" placeholder="沿用 Prism 服务鉴权"></label><button id="connect">连接 / 刷新</button><button id="newCase">新增用例</button><button id="exportCases">导出当前清单</button><span id="connection" role="status"></span></section>
-<section class="card filters" aria-label="筛选用例">
+<header class="page-header"><div><div class="eyebrow">LUMENX PRISM / VIDEO LAB</div><h1>视频测试用例</h1><p class="subtitle">准备源视频与风格方案，在本页播放模型结果并保存效果评审。</p></div><nav></nav></header>
+<section class="card case-controls" aria-label="测试用例操作与筛选">
+<div class="case-toolbar"><label>服务令牌<input id="token" type="password" autocomplete="off" placeholder="沿用 Prism 服务鉴权"></label><button id="connect">连接 / 刷新</button><button id="newCase">新增用例</button><button id="exportCases">导出当前清单</button><span id="connection" role="status"></span></div>
+<div class="filters" aria-label="筛选用例">
 <label>来源<select id="project"><option value="">全部来源</option><option value="s12">S12项目镜头</option><option value="idv2v">ID-V2V样例</option><option value="telestyle">TeleStyle样例</option><option value="manual">手动补充</option></select></label>
 <label>用途<select id="suite"><option value="">全部用途</option><option value="basic">基本风格迁移</option><option value="extended">专项能力</option><option value="integration">整片与历史输入</option><option value="showcase">待整理展示素材</option></select></label>
-<label>准备情况<select id="status"><option value="">全部状态</option><option value="needs_data">待补数据</option><option value="needs_review">待人工检查</option><option value="ready">准备完成</option></select></label>
+<label>输入进度<select id="status"><option value="">全部进度</option><option value="needs_source">待补原片</option><option value="needs_style">待选风格</option><option value="needs_frame">待选首帧</option><option value="ready">已有已选首帧</option></select></label>
 <label class="search">搜索<input id="search" type="search" placeholder="名称、场景、目标或原始提示词"></label>
-</section>
+</div></section>
 <p id="summary" role="status" aria-live="polite">正在读取用例…</p>
 <div class="case-workspace"><aside class="card case-catalog"><div id="caseList"></div><div class="case-pagination"><button id="prev">上一页</button><span id="pageInfo"></span><button id="next">下一页</button></div></aside>
 <article class="card case-detail" id="detail"><p class="empty">选择用例，查看视频、参考帧、提示词与准备清单。</p></article></div>
 <dialog id="createDialog"><form id="createForm"><div class="section-head"><h2>补充测试用例</h2><button id="closeCreate" type="button">关闭</button></div>
 <label>用例名称<input id="createTitle" required maxlength="180"></label>
 <label>原始视频<input id="createVideo" type="file" accept="video/mp4,video/webm,video/quicktime" required></label>
-<label>对应风格化首帧（可稍后补充）<input id="createReference" type="file" accept="image/png,image/jpeg,image/webp"></label>
-<label>修改目标<textarea id="createGoal" rows="3"></textarea></label><label>必须保留<textarea id="createPreserve" rows="3"></textarea></label>
-<label>原始提示词<textarea id="createPrompt" rows="4"></textarea></label>
-<p class="hint">上传与保存仅准备数据，不提交模型任务。</p><button class="primary" id="submitCreate">保存用例</button><p id="createStatus" role="status"></p>
+<details><summary>素材原始说明（可选）</summary><label>原始说明<textarea id="createPrompt" rows="3"></textarea></label></details>
+<p class="hint">保存源视频后，在目标风格方案中生成并选定首帧；此处不启动生成。</p><button class="primary" id="submitCreate">保存用例</button><p id="createStatus" role="status"></p>
 </form></dialog>
 </main></body></html>

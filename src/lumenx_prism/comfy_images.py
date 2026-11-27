@@ -49,6 +49,9 @@ class ComfyImages:
                                   headers={'Authorization':'Bearer '+config['api_key']} if config.get('api_key') else {})
 
     def close(self): self.client.close()
+    def cleanup(self):
+        from .gpu_cache import release_cache
+        return release_cache(self)
 
     def json(self, method, path, **kwargs):
         response = self.client.request(method, path, **kwargs)

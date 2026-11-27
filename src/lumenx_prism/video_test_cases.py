@@ -55,8 +55,7 @@ class VideoTestCases:
         self.collection.create_index([('project', 1), ('suite', 1), ('sort_order', 1)])
         self.collection.create_index('source_sha256')
 
-    @staticmethod
-    def public(row):
+    def public(self, row):
         result = {'id': row['_id'], **{k: v for k, v in row.items() if k not in ('_id', 'review_history')}}
         gaps = []
         if row.get('suite') == 'showcase':
@@ -70,7 +69,7 @@ class VideoTestCases:
                 gaps.append('需要明确允许修改的内容。')
             if not row.get('preserve', '').strip():
                 gaps.append('需要明确必须保留的内容。')
-            for name, label in [('idv2v', 'ID-V2V'), ('remake', 'Remake'), ('ltx', 'LTX-2.5')]:
+            for name, label in [('idv2v', 'ID-V2V'), ('remake', 'Remake')]:
                 if not row.get('prompts', {}).get(name, '').strip():
                     gaps.append(f'{label}实际提示词尚未准备。')
         review = row.get('review') or {}
@@ -89,16 +88,20 @@ class VideoTestCases:
                       '超过当前345帧窗口，需另行分窗并检查衔接。')
         elif source:
             remake = '先明确重采样到24fps的方案，再计算17n+5窗口（90～345帧）；不将重复帧当作新增运动。'
-        ltx = (f'按8n+1规则需{1 + 8 * math.ceil((count - 1) / 8)}计算帧，完成后裁回{count}帧；'
-               if count else '帧数按8n+1规则适配；')
         result['model_preparation'] = [
             {'model': 'TeleStyle Video', 'instructions': '使用源片与风格首帧、固定文本嵌入；记录社区节点内部补帧并裁回。'},
             {'model': 'Viggle Remake', 'instructions': remake},
-            {'model': 'ID-V2V', 'instructions': '准备人物控制；复用已验证的81帧重叠窗口编排，逐镜头重置参考；81帧不是模型绝对上限。'},
-            {'model': 'LTX-2.5', 'instructions': ltx + '确认Union Control分支、尺寸适配及是否使用两阶段放大。'}]
+            {'model': 'ID-V2V', 'instructions': '准备人物控制；复用已验证的81帧重叠窗口编排，逐镜头重置参考；81帧不是模型绝对上限。'}]
+        # New input workflow follows per-style selections, independently of legacy checks.
+        plans = list(self.collection.database.video_test_style_plans.find({'case_id': row['_id']}))
+        selected = [p for p in plans if p.get('selected_frame') and
+                    p.get('source_video', {}).get('id') == source.get('id')]
+        state = ('needs_source' if not source or row.get('suite') == 'showcase' else
+                 'needs_style' if not plans else 'ready' if selected else 'needs_frame')
+        result.update(input_status=state, style_plan_count=len(plans), selected_plan_count=len(selected))
         return result
 
-    def list(self, *, project=None, suite=None, q='', status=None, limit=50, offset=0):
+    def list(self, *, project=None, suite=None, q='', status=None, input_status=None, limit=50, offset=0):
         query = {}
         if project: query['project'] = project
         if suite: query['suite'] = suite
@@ -108,9 +111,12 @@ class VideoTestCases:
         # This fixture catalog is deliberately bounded; derived readiness uses the same rules as detail.
         docs = [self.public(r) for r in self.collection.find(query).sort([('sort_order', 1), ('_id', 1)])]
         if status: docs = [r for r in docs if r['preparation_status'] == status]
+        if input_status: docs = [r for r in docs if r['input_status'] == input_status]
         counts = {key: sum(r['preparation_status'] == key for r in docs)
                   for key in ('needs_data', 'needs_review', 'ready')}
-        return {'items': docs[offset:offset + limit], 'total': len(docs), 'counts': counts,
+        input_counts = {k: sum(r['input_status'] == k for r in docs)
+                        for k in ('needs_source', 'needs_style', 'needs_frame', 'ready')}
+        return {'items': docs[offset:offset + limit], 'total': len(docs), 'counts': counts, 'input_counts': input_counts,
                 'unique_sources': len({r['source_sha256'] for r in docs if r.get('source_sha256')}),
                 'has_more': len(docs) > offset + limit, 'limit': limit, 'offset': offset}
 

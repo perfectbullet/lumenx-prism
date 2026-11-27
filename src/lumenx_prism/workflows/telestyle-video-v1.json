@@ -1,0 +1,73 @@
+{
+  "1": {
+    "class_type": "TeleStyleLoader",
+    "inputs": {
+      "dtype": "bf16"
+    }
+  },
+  "2": {
+    "class_type": "PrismTeleStyleLoadVideo",
+    "inputs": {
+      "video": "placeholder.mp4",
+      "expected_frames": 17,
+      "width": 480,
+      "height": 832
+    }
+  },
+  "3": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "placeholder.png"
+    }
+  },
+  "4": {
+    "class_type": "TeleStyleVideoInference",
+    "inputs": {
+      "model": [
+        "1",
+        0
+      ],
+      "video_frames": [
+        "2",
+        0
+      ],
+      "style_image": [
+        "6",
+        0
+      ],
+      "steps": 12,
+      "cfg": 1.0,
+      "seed": 42,
+      "scheduler": "DPM++",
+      "fast_mode": true,
+      "enable_tiling": true,
+      "acceleration": "default"
+    }
+  },
+  "5": {
+    "class_type": "PrismTeleStyleSaveVideo",
+    "inputs": {
+      "images": [
+        "4",
+        0
+      ],
+      "source_video": "placeholder.mp4",
+      "expected_frames": 17,
+      "preserve_audio": true,
+      "filename_prefix": "prism/style-transfer/placeholder",
+      "width": 480,
+      "height": 832
+    }
+  },
+  "6": {
+    "class_type": "PrismTeleStylePrepareReference",
+    "inputs": {
+      "image": [
+        "3",
+        0
+      ],
+      "width": 480,
+      "height": 832
+    }
+  }
+}
