@@ -1,11 +1,11 @@
 """A persisted FIFO head per physical GPU group, including delayed memory checks."""
-from .comfy_control import GPU_TYPES
+from .comfy_control import GPU_JOBS
 
 
 
 def eligible_heads(db,now):
     seen=set();ids=[]
-    rows=list(db.ai_jobs.find({'type':{'$in':GPU_TYPES},'scheduling_paused':{'$ne':True},'$or':[
+    rows=list(db.ai_jobs.find({**GPU_JOBS,'scheduling_paused':{'$ne':True},'$or':[
         {'status':'queued'},{'status':'running','lease_until':{'$lte':now}}]}).sort([('created_at',1),('_id',1)]))
     # Recover already-submitted owners before starting any new workflow. Their
     # physical-GPU fence must be resolved even if an older queued job exists.

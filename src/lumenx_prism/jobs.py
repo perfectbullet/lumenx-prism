@@ -74,12 +74,16 @@ class Jobs:
             raise ConfigError('job_not_found', 404)
         return self.public(row)
 
-    def list(self, limit, offset, status=None, job_type=None, draft_id=None, revision=None, work_id=None, edition_id=None, episode_id=None, episode_ids=None, asset_type=None, name_query=None, prompt_mode=None, gpu_history=False, scheduling_paused=None, video_mode=None, variant_id=None):
+    def list(self, limit, offset, status=None, job_type=None, draft_id=None, revision=None, work_id=None, edition_id=None, episode_id=None, episode_ids=None, asset_type=None, name_query=None, prompt_mode=None, gpu_history=False, scheduling_paused=None, video_mode=None, variant_id=None, gpu_only=False):
         query = {'status': status} if status else {}
         if job_type: query['type'] = job_type
         if scheduling_paused is not None:query['scheduling_paused']=True if scheduling_paused else {'$ne':True}
+        if gpu_history or gpu_only:
+            from .comfy_control import GPU_JOBS, GPU_TYPES
+            query.update(GPU_JOBS)
+            if job_type in GPU_TYPES:
+                query['type'] = job_type
         if gpu_history:
-            query['type']=job_type if job_type in ('image_generation','video_generation','video_style_transfer','idv2v_control_preparation','idv2v_video_generation','remake_video_generation') else {'$in':['image_generation','video_generation','video_style_transfer','idv2v_control_preparation','idv2v_video_generation','remake_video_generation']}
             query['status']=status if status in ('succeeded','failed','cancelled') else {'$in':['succeeded','failed','cancelled']}
         if video_mode=='director_ref2va':
             query['request.engine']={'$ne':'standalone'};query['request.prompt_mode']='raw'

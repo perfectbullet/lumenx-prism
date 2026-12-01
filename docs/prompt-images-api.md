@@ -1,6 +1,6 @@
 # 提示词生图 API 调用指南（供 Agent 集成）
 
-核对日期：2026-11-02。对应页面：`/tools/prompt-images`，页面地址不是提交接口。
+核对日期：2026-12-01。对应页面：`/tools/prompt-images`，页面地址不是提交接口。
 
 ## 1. 地址与调用流程
 
@@ -10,6 +10,7 @@
 
 | 用途 | 方法与路径 |
 |---|---|
+| 查询可选模型和默认模型 | `GET /v1/images/prompt-models` |
 | 提交图片生成 | `POST /v1/images/generate/jobs` |
 | 查询任务详情、原输入和结果 | `GET /v1/jobs/{job_id}` |
 | 独立生图历史 | `GET /v1/jobs?type=image_generation&prompt_mode=raw` |
@@ -54,14 +55,21 @@ Idempotency-Key: <本次逻辑生成请求的唯一标识，推荐 UUID>
 | `name` | 可选，任务名称，最多 100 字符，默认空字符串 |
 | `prompt` | 必填且非空，最多 12000 字符 |
 | `negative_prompt` | 可选，最多 3000 字符，默认空字符串 |
-| `width` / `height` | 各 256～2048，必须为 32 的倍数；两者乘积不超过 2097152；默认 1344×768 |
+| `width` / `height` | 默认 1344×768。Qwen 要求宽高为 256～2048 内 32 的倍数，总像素最多 2,097,152。万相尺寸见下方。 |
+| `match_reference_size` | 可选，默认 false。仅用于带参考图的 raw 请求。设为 true 时，保存结果的宽高与第一张参考图一致，`width` / `height` 不参与出图。页面上传首张参考图后默认开启。 |
 | `seed` | 整数，0～9007199254740991（`2**53-1`），默认 0；需要随机时由调用方生成合法整数 |
 | `batch_size` | 整数 1～4；**API 默认 1，页面默认 4**，建议显式传入 |
-| `model_config_id` | 可选 UUID，不传使用当前默认图片模型；普通调用建议不传 |
+| `model_config_id` | 可选 UUID。从模型列表获取。省略时使用当前默认 Qwen 模型。使用万相时必须显式传入其 ID。 |
 | `reference_media_ids` | 可选，最多 4 个不重复的已上传图片 UUID，默认空数组；纯文字生图不传 |
 | `source_context` | 可选追踪字典，最多 12 项，键最多 100 字符、值为最多 1000 字符的字符串；独立生图通常不传 |
 
 raw 模式不追加角色、道具、风格或默认负面提示词，也不调用润色模型；字段首尾空白会被清理。不能同时设置非空 `style`、`description` 或角色卡 `character_card`。不支持的字段会返回 422，不能直接传 `steps`、`cfg`、`model` 或供应商密钥。
+
+### 万相 2.7 Image Pro
+
+`wan2.7-image-pro` 支持纯文字和参考图生成。手动设置尺寸时，宽高比为 1:8～8:1，总像素至少 768×768。有参考图时最多 2048×2048，纯文字生成时最多 4096×4096。开启参考图尺寸匹配时，Prism 先按供应商允许的尺寸请求，再按需要将结果调整到第一张参考图的宽高。万相提示词最多 5000 字符，种子为 0～2147483647，`negative_prompt` 留空。每张参考图最多 20 MB，宽高各 240～8000 像素，宽高比为 1:8～8:1。Prism 按参考图 ID 的顺序用 Base64 发送，带透明通道的 PNG 以白底提交给万相。
+
+万相按生成张数计费。Prism 保存百炼任务 ID 以恢复轮询，并将生成结果下载到自身媒体目录。使用 `scripts/configure_wan_images.py` 将 `DASHSCOPE_API_KEY` 导入 Prism 模型配置，运行时从 MongoDB 读取。北京与新加坡的密钥及 API 地址分别配置。接口依据为 [阿里云万相 2.7 图像生成与编辑 API](https://www.alibabacloud.com/help/en/model-studio/wan-image-generation-and-editing-api-reference)（核对于 2026-11-30）。
 
 成功受理返回 **HTTP 202**，`Location: /v1/jobs/{job_id}`。响应是任务对象，重点读取 `id`、`status`、`phase`；202 表示已受理，不表示生成成功。
 
@@ -185,7 +193,7 @@ GET /v1/jobs?type=image_generation&prompt_mode=raw&status=succeeded&limit=20&off
 - 任务 HTTP 查询成功但 `status=failed`：属于异步生成失败。可能见到 `model_config_changed`、`workflow_changed`、`comfy_execution_failed`、`comfy_execution_timeout`、`execution_outcome_unknown`、`image_execution_error` 等 `error_code`。
 - 对 `execution_outcome_unknown`、推理超时等结果不确定情况，保留任务 ID 交由维护者检查 ComfyUI，避免自动新建任务造成重复推理。
 - 只查询或下载失败时，重试对应 GET；不要因此重新 POST 生成。不要为了解决排队自动修改模型、数据库、GPU 暂停状态或重启服务。
-- 后端采用当前配置的 ComfyUI 图片工作流；同一批候选逐张执行，4 张并不代表同时执行。相同 seed 也不保证跨模型/工作流版本完全复现。
+- 同一批候选逐张执行。Qwen 使用 ComfyUI 工作流，万相调用百炼异步接口。相同 seed 的结果可能随模型或工作流版本变化。
 
 ## 7. 可选：参考图片
 
@@ -196,6 +204,8 @@ curl --fail-with-body -sS -F 'file=@reference.png' "$PRISM_BASE_URL/v1/media"
 ```
 
 支持单帧 PNG/JPEG/WEBP，单文件最大 32 MiB；上传同样遵循服务鉴权。参考图会参与推理，但不改变 raw 模式“不额外拼接提示词”的规则。
+
+页面最多上传 4 张参考图，缩略图上的“图 1”“图 2”等编号与提交顺序一致。点击缩略图可查看和下载原图，点击右上角 × 可移除；移除第一张后，下一张成为尺寸参考图。上传首张参考图时默认勾选“输出与第一张参考图尺寸一致”，可取消勾选并手动设置宽高。历史任务的“恢复原输入”也会恢复参考图和尺寸选项。万相的参考图另有 20 MB、宽高和比例限制，见第 2 节。
 
 实现依据：`src/lumenx_prism/api.py`、`image_schemas.py`、`image_jobs.py`、`image_prompts.py`、`media.py`。
 

@@ -1,8 +1,10 @@
 import hashlib
+from io import BytesIO
 import json
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 from pydantic import ValidationError
 
 from test_images import setup, png
@@ -23,7 +25,7 @@ def test_raw_prompt_has_no_asset_or_style_instructions():
 
 def test_asset_fingerprint_remains_compatible():
     r=ImageRequest(prompt='old request')
-    old=r.model_dump(mode='json');old.pop('prompt_mode')
+    old=r.model_dump(mode='json');old.pop('prompt_mode');old.pop('match_reference_size')
     expected=hashlib.sha256(json.dumps({'type':'image_generation','request':old},sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     assert ImageJobs.fingerprint(r)==expected
 
@@ -76,3 +78,19 @@ def test_raw_prompt_reference_is_uploaded_and_preserved(setup,monkeypatch):
     assert result['reference_snapshot'][0]['id']==reference['id']
     adapter.preflight.assert_called_once_with(True)
     adapter.upload.assert_called_once()
+
+
+
+def test_qwen_reference_match_preserves_saved_dimensions(setup):
+    jobs, configs, media, _, adapter = setup
+    reference = media.put(png())
+    request = ImageRequest(prompt_mode='raw', prompt='Change the colors', reference_media_ids=[reference['id']],
+                           match_reference_size=True)
+    output = BytesIO()
+    Image.new('RGB', (256, 256), 'red').save(output, format='PNG')
+    adapter.download.return_value = output.getvalue()
+    row = jobs.submit_image(request, 'match-reference', configs.resolve_image_model(), media)
+    worker = ImageWorker(jobs, configs, media, 'qwen-test', adapter_factory=lambda _: adapter)
+    assert worker.run_once()
+    artifact = jobs.get(row['id'])['result']['artifacts'][0]
+    assert (artifact['width'], artifact['height']) == (64, 64)

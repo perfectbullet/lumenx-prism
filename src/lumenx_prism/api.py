@@ -283,10 +283,10 @@ def list_jobs(response: Response, background_tasks:BackgroundTasks, limit: int =
               asset_type: Literal['character','scene','prop','image'] | None = None, name_query: str | None = Query(None,max_length=100),
               prompt_mode: Literal['asset','raw'] | None = None,
               video_mode:Literal['t2v','fl2va','ref2va','director_ref2va']|None=None,
-              scheduling_paused:bool | None=None, variant_id:UUID | None=None,
+              scheduling_paused:bool | None=None, variant_id:UUID | None=None, gpu_only:bool=False,
               jobs=Depends(get_jobs)):
     response.headers['Cache-Control'] = 'no-store'
-    rows=job_operation(lambda: jobs.list(limit, offset, status, job_type, draft_id, revision, work_id, edition_id, episode_id, episode_ids, asset_type, name_query, prompt_mode,scheduling_paused=scheduling_paused,video_mode=video_mode,variant_id=variant_id))
+    rows=job_operation(lambda: jobs.list(limit, offset, status, job_type, draft_id, revision, work_id, edition_id, episode_id, episode_ids, asset_type, name_query, prompt_mode,scheduling_paused=scheduling_paused,video_mode=video_mode,variant_id=variant_id,gpu_only=gpu_only))
     background_tasks.add_task(refresh_execution_times,jobs.collection.database,[j['id'] for j in rows['items'] if j['type'] in ('image_generation','video_generation')])
     return rows
 
@@ -337,6 +337,12 @@ def prompt_image_page():
 @app.get('/tools/images',include_in_schema=False)
 def image_page():
     return console_page('images.html')
+
+
+@app.get('/v1/images/prompt-models', dependencies=[Depends(require_service_auth)])
+def prompt_image_models(response: Response, configs=Depends(get_model_configs)):
+    response.headers['Cache-Control'] = 'no-store'
+    return config_operation(configs.prompt_image_models)
 
 
 @app.put('/v1/model-configs/{config_id}/image-generation',dependencies=[Depends(require_service_auth)])

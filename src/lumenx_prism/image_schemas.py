@@ -30,8 +30,9 @@ class ImageRequest(BaseModel):
     character_card: CharacterCard | None = None
     reference_media_ids: list[UUID] = Field(default_factory=list, max_length=4)
     model_config_id: UUID | None = None
-    width: int = Field(default=1344, ge=256, le=2048, multiple_of=32)
-    height: int = Field(default=768, ge=256, le=2048, multiple_of=32)
+    width: int = Field(default=1344, ge=1, le=16384)
+    height: int = Field(default=768, ge=1, le=16384)
+    match_reference_size: bool = False
     seed: int = Field(default=0, ge=0, le=2**53-1)
     batch_size: int = Field(default=1, ge=1, le=4)
     source_context: dict[str, str] = Field(default_factory=dict, max_length=12)
@@ -43,8 +44,10 @@ class ImageRequest(BaseModel):
                 raise ValueError('Raw prompt mode requires a plain image without asset descriptions or style templates')
             if not self.prompt:
                 raise ValueError('Raw prompt mode requires a prompt')
-        if self.width * self.height > 2097152:
-            raise ValueError('At most 2 megapixels per image')
+        if self.match_reference_size and (self.prompt_mode != 'raw' or not self.reference_media_ids):
+            raise ValueError('Matching the reference size requires a raw prompt and reference images')
+        if self.prompt_mode != 'raw' or self.model_config_id is None:
+            self.check_qwen_size()
         if not (self.prompt or self.description or self.character_card):
             raise ValueError('Description or prompt is required')
         if self.asset_type == 'character':
@@ -65,6 +68,13 @@ class ImageRequest(BaseModel):
                 if any(not v.strip() or len(v)>1000 for v in values):
                     raise ValueError('Invalid character trait')
         return self
+
+
+    def check_qwen_size(self):
+        if any(not 256 <= side <= 2048 or side % 32 for side in (self.width, self.height)):
+            raise ValueError('Qwen dimensions must be multiples of 32 between 256 and 2048')
+        if self.width * self.height > 2097152:
+            raise ValueError('At most 2 megapixels per image')
 
 
 class ImageParameters(BaseModel):

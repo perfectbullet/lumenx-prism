@@ -46,6 +46,11 @@ class ModelConfigInput(BaseModel):
             parameters=dict(self.parameters)
             if self.comfyui_api_config_id:parameters.setdefault('resource_group','instance-reference')
             ImageParameters.model_validate(parameters)
+        if self.kind == 'image' and self.provider == 'dashscope':
+            from .wan_images import WAN_MODEL, WanParameters, valid_base_url
+            if self.protocol != 'custom_http' or self.model != WAN_MODEL or not valid_base_url(str(self.base_url)):
+                raise ValueError('Wan 2.7 Image Pro requires a DashScope HTTPS API base URL')
+            WanParameters.model_validate(self.parameters)
         if self.kind == 'video' and self.provider == 'comfyui':
             from .production_schemas import VideoParameters
             if self.model == 'viggle-remake-edit':
@@ -191,6 +196,11 @@ class ModelConfigs:
         from urllib.parse import urlsplit
         if not row.get('enabled'):
             raise ConfigError('model_config_disabled')
+        if row.get('kind') == 'image' and row.get('provider') == 'dashscope':
+            if not row.get('api_key'):
+                raise ConfigError('model_api_key_required', 422)
+            ModelConfigInput.model_validate({k: v for k, v in row.items() if k in ModelConfigInput.model_fields})
+            return
         if row.get('kind')!='image' or row.get('protocol')!='custom_http' or row.get('provider')!='comfyui':
             raise ConfigError('image_model_incompatible',422)
         if row.get('model')!='qwen-image-2.1':
@@ -225,7 +235,10 @@ class ModelConfigs:
         return runtime
 
     def bind_image_model(self,config_id):
-        self.validate_image_model(self.get(config_id))
+        row = self.get(config_id)
+        if row['provider'] == 'dashscope':
+            raise ConfigError('wan_requires_explicit_selection', 422)
+        self.validate_image_model(row)
         self.collection.update_one({'_id':'bindings'},{'$set':{'record_type':'bindings',
             'schema_version':1,'image_generation_id':config_id,'updated_at':datetime.now(timezone.utc)}},upsert=True)
         return {'image_generation_id':config_id}
@@ -235,6 +248,30 @@ class ModelConfigs:
             config_id=(self.collection.find_one({'_id':'bindings'}) or {}).get('image_generation_id')
         if not config_id:raise ConfigError('image_model_not_configured',503)
         row=self.runtime_config(self.get(str(config_id)));self.validate_image_model(row);return row
+
+    def prompt_image_models(self):
+        from .wan_images import WAN_MODEL, WAN_PROVIDER
+
+        available = []
+        default_id = None
+        try:
+            row = self.resolve_image_model()
+            default_id = row['_id']
+            available.append(row)
+        except (ConfigError, ValueError):
+            pass
+        for row in self.collection.find({'record_type': 'model', 'kind': 'image', 'enabled': True,
+                                         'provider': WAN_PROVIDER, 'model': WAN_MODEL}).sort('name', 1):
+            try:
+                self.validate_image_model(row)
+            except (ConfigError, ValueError):
+                continue
+            if row['_id'] != default_id:
+                available.append(row)
+        return {'default_id': default_id, 'items': [
+            {'id': row['_id'], 'name': row['name'], 'model': row['model'], 'provider': row['provider']}
+            for row in available
+        ]}
 
     def resolve_production_model(self,kind,config_id=None):
         if kind not in ('storyboard_generation','video_generation','image_polish'):raise ConfigError('model_usage_invalid',422)

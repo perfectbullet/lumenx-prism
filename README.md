@@ -396,7 +396,7 @@ cd /data/aigc/lumenx-prism
 
 后端调用文档（供其他 Agent 集成）：[提示词生图 API 调用指南](docs/prompt-images-api.md)。
 
-打开 `/tools/prompt-images`：无需选择作品、分集或资产，填写正负提示词即可提交图片任务。支持尺寸、1～4张候选（默认4张）、安全整数种子及随机按钮、独立历史分页与状态筛选、恢复原输入、点击原图及下载。该页使用当前 MongoDB 默认图片模型，仍共享已有 GPU 队列与暂停控制，不自动更新作品资产。
+打开 `/tools/prompt-images`，可选择默认的 Qwen-Image 2.1 或在线万相 2.7 Image Pro，填写提示词并提交任务。支持 1～4 张候选（默认 4 张）、种子、历史筛选和恢复原输入。上传参考图后，点击缩略图可查看并下载原图，点击右上角的 × 可移除，图上的编号对应提示词中的引用顺序。默认按第一张参考图的尺寸保存输出，也可取消勾选并手动设置宽高。Qwen 使用 GPU 队列，万相通过百炼在线生成并按生成张数计费。各模型的输入和尺寸限制见调用指南。
 
 请求复用 `POST /v1/images/generate/jobs`，新增可选 `prompt_mode`：默认 `asset` 保持原模板；`raw` 直接使用经字段首尾空白规范化后的提示词，不追加角色、道具、默认风格或负面词，不调用润色模型。raw 要求 asset_type=image、generation_type=image，不能同时设置角色卡、description 或 style。`GET /v1/jobs?type=image_generation&prompt_mode=raw` 仅查询该模式，`prompt_mode=asset` 包含旧资产任务；不传时保留原列表行为。原资产模式的提交指纹保持兼容。
 

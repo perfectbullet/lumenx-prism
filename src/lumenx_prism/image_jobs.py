@@ -14,6 +14,8 @@ from .model_configs import ConfigError, ModelConfigs
 from .image_schemas import ImageParameters
 from .image_prompts import compile_image_prompt, PROMPT_VERSION, SKILL_REVISION
 from .comfy_images import ComfyImages, build_workflow, workflow_snapshot
+from .image_dimensions import fit_qwen, match_image_canvas
+from .wan_images import WAN_PROVIDER, WAN_WORKFLOW, WanImages, validate_request as validate_wan_request
 
 
 class ImageJobs(Jobs):
@@ -29,6 +31,8 @@ class ImageJobs(Jobs):
         # Preserve fingerprints for existing callers before prompt_mode was added.
         if body.get('prompt_mode') == 'asset':
             body.pop('prompt_mode',None)
+        if not body['match_reference_size']:
+            body.pop('match_reference_size')
         value={'type':'image_generation','request':body}
         return hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
 
@@ -37,6 +41,14 @@ class ImageJobs(Jobs):
         existing=self.existing(key,request)
         if existing:return existing
         refs=media.snapshot(request.reference_media_ids)
+        if config['provider'] == WAN_PROVIDER:
+            snapshot = {**WAN_WORKFLOW, 'provider_size': validate_wan_request(request, refs)}
+        else:
+            try:
+                request.check_qwen_size()
+            except ValueError as exc:
+                raise ConfigError('qwen_size_invalid', 422) from exc
+            snapshot = workflow_snapshot()
         prompt,negative=compile_image_prompt(request)
         row=dict(_id=str(uuid4()), schema_version=1,type='image_generation',status='queued',phase='queued',
                  created_at=utcnow(),started_at=None,finished_at=None,duration_ms=None,
@@ -45,7 +57,7 @@ class ImageJobs(Jobs):
                  prompt_version='raw-prompt-v1' if request.prompt_mode=='raw' else PROMPT_VERSION,
                  skill_revision=None if request.prompt_mode=='raw' else SKILL_REVISION,reference_snapshot=refs,
                  style_snapshot={'mode':'raw','effective_style':''} if request.prompt_mode=='raw' else adapt_visual_style(request.style, request.asset_type),
-                 workflow_snapshot=workflow_snapshot(),model_config=ModelConfigs.snapshot(config),
+                 workflow_snapshot=snapshot,model_config=ModelConfigs.snapshot(config),
                  provider=config['provider'],requested_model=config['model'],result=None,error_code=None,
                  executions=[],attempt=0,worker_id=None,lease_until=None)
         try:self.collection.insert_one(row)
@@ -54,13 +66,15 @@ class ImageJobs(Jobs):
 
     def claim_image(self,worker_id,lease_seconds):
         from .comfy_control import GPUControl
-        if GPUControl(self.collection.database).paused():return None
         now=utcnow()
         from .gpu_scheduling import eligible_heads
-        heads=eligible_heads(self.collection.database,now)
-        row=self.collection.find_one_and_update({'_id':{'$in':heads},'type':'image_generation','scheduling_paused':{'$ne':True},'$or':[
+        routes = [{'provider': WAN_PROVIDER}]
+        if not GPUControl(self.collection.database).paused():
+            routes.append({'_id': {'$in': eligible_heads(self.collection.database, now)}})
+        row=self.collection.find_one_and_update({'type':'image_generation','scheduling_paused':{'$ne':True},
+                '$and':[{'$or':routes},{'$or':[
             {'status':'queued','$or':[{'not_before':{'$exists':False}},{'not_before':{'$lte':now}}]},
-            {'status':'running','lease_until':{'$lte':now}}]},
+            {'status':'running','lease_until':{'$lte':now}}]}]},
             {'$set':{'status':'running','worker_id':worker_id,'claim_token':str(uuid4()),
                      'lease_until':now+timedelta(seconds=lease_seconds)},'$inc':{'attempt':1}},
             sort=[('created_at',1)],return_document=ReturnDocument.AFTER)
@@ -95,10 +109,11 @@ class ImageJobs(Jobs):
 
 
 class ImageWorker:
-    def __init__(self,jobs,configs,media,worker_id,lease_seconds=60,adapter_factory=ComfyImages):
+    def __init__(self,jobs,configs,media,worker_id,lease_seconds=60,adapter_factory=ComfyImages,wan_factory=WanImages):
         self.jobs=ImageJobs(jobs.collection.database)
         self.configs,self.media,self.worker_id=configs,media,worker_id
         self.lease_seconds,self.adapter_factory=lease_seconds,adapter_factory
+        self.wan_factory = wan_factory
 
     def run_once(self):
         job=self.jobs.claim_image(self.worker_id,self.lease_seconds)
@@ -119,6 +134,12 @@ class ImageWorker:
             config=self.configs.runtime_config(self.configs.get(job['model_config']['id']))
             self.configs.validate_image_model(config)
             if config['revision']!=job['model_config']['revision']:raise ConfigError('model_config_changed')
+            if config['provider'] == WAN_PROVIDER:
+                if job['workflow_snapshot'].get('id') != WAN_WORKFLOW['id']:
+                    raise ConfigError('workflow_changed')
+                adapter = self.wan_factory(config)
+                result = self.run_wan(job, adapter, save, done, lost)
+                return True
             if job['workflow_snapshot']!=workflow_snapshot():raise ConfigError('workflow_changed')
             params=ImageParameters.model_validate(config['parameters']);group=params.resource_group
             if not self.jobs.acquire(job,group):
@@ -129,6 +150,11 @@ class ImageWorker:
                 adapter.preflight(bool(job['reference_snapshot']))
                 if not adapter.idle():
                     self.jobs.defer(job,retry_seconds=params.queue_retry_seconds);deferred=True;return True
+            qwen_request = job['request']
+            target = self.reference_canvas(job)
+            if target:
+                width, height = fit_qwen(*target)
+                qwen_request = {**qwen_request, 'width': width, 'height': height}
             artifacts=[]
             for index in range(job['request']['batch_size']):
                 if index < len(job['executions']):
@@ -137,7 +163,7 @@ class ImageWorker:
                     # Persist exact reference upload order and workflow before any inference submission.
                     save(phase='uploading')
                     uploaded=[adapter.upload(self.media,ref) for ref in job['reference_snapshot']]
-                    graph=build_workflow(job['request'],job['effective_prompt'],job['negative_prompt'],params,uploaded,job['_id'],index)
+                    graph=build_workflow(qwen_request,job['effective_prompt'],job['negative_prompt'],params,uploaded,job['_id'],index)
                     execution={'index':index,'state':'prepared','submission_id':f"{job['_id']}:{index}",'workflow':graph}
                     save(executions=job['executions']+[execution])
                 if execution['state']=='completed':
@@ -179,6 +205,8 @@ class ImageWorker:
                     for attempt in range(3):
                         try:
                             content=adapter.download(descriptor)
+                            if target:
+                                content = match_image_canvas(content, *target)
                             artifact=self.media.put(content,job_id=job['_id'],artifact_key=f'{index}:{n}')
                             break
                         except Exception:
@@ -189,8 +217,7 @@ class ImageWorker:
                     outputs.append(artifact)
                 execution.update(state='completed',artifacts=outputs)
                 save(executions=job['executions']);artifacts.extend(outputs)
-            result={'artifacts':artifacts,'review_required':True,'prompt_version':job['prompt_version'],
-                    'character_card':job['request'].get('character_card')}
+            result = self.image_result(job, artifacts)
         except ConfigError as exc:
             error=exc.code
             if error=='job_ownership_lost':lost.set()
@@ -212,3 +239,65 @@ class ImageWorker:
                 done.set();thread.join()
                 if adapter:adapter.close()
         return True
+
+
+    @staticmethod
+    def reference_canvas(job):
+        if job['request'].get('match_reference_size'):
+            first = job['reference_snapshot'][0]
+            return first['width'], first['height']
+        return None
+
+    @staticmethod
+    def image_result(job, artifacts):
+        return {'artifacts': artifacts, 'review_required': True, 'prompt_version': job['prompt_version'],
+                'character_card': job['request'].get('character_card')}
+
+    def run_wan(self, job, adapter, save, done, lost):
+        target = self.reference_canvas(job)
+        artifacts = []
+        for index in range(job['request']['batch_size']):
+            if index < len(job['executions']):
+                execution = job['executions'][index]
+                if execution['state'] == 'completed':
+                    artifacts.extend(execution['artifacts'])
+                    continue
+                if execution['state'] != 'submitted':
+                    raise ConfigError('execution_outcome_unknown', 502)
+            else:
+                payload = adapter.prepare(job, self.media, index)
+                execution = {'index': index, 'state': 'submitting'}
+                save(executions=job['executions'] + [execution], phase='submitting')
+                task_id = adapter.submit(payload)
+                execution.update(state='submitted', task_id=task_id)
+                save(executions=job['executions'], phase='inference')
+
+            deadline = time.monotonic() + adapter.params.timeout_seconds
+            while time.monotonic() < deadline:
+                if lost.is_set():
+                    raise ConfigError('job_ownership_lost')
+                url = adapter.result_url(execution['task_id'])
+                if url:
+                    break
+                done.wait(adapter.params.poll_seconds)
+            else:
+                raise ConfigError('wan_execution_timeout', 502)
+
+            save(phase='downloading')
+            for attempt in range(3):
+                try:
+                    content = adapter.download(url)
+                    break
+                except ConfigError as exc:
+                    if exc.code != 'wan_download_failed' or attempt == 2:
+                        raise
+                    done.wait(1)
+            if target:
+                content = match_image_canvas(content, *target)
+            artifact = self.media.put(content, job_id=job['_id'], artifact_key=f'{index}:0')
+            artifact.update(candidate_index=index, generation_type='image',
+                            download_url='/v1/media/' + artifact['id'] + '/download')
+            execution.update(state='completed', artifacts=[artifact])
+            save(executions=job['executions'])
+            artifacts.append(artifact)
+        return self.image_result(job, artifacts)

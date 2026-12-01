@@ -9,15 +9,18 @@ from .model_configs import ConfigError
 
 GPU_TYPES=['image_generation','video_generation','video_style_transfer','idv2v_control_preparation','idv2v_video_generation','remake_video_generation']
 
+GPU_JOBS = {'type': {'$in': GPU_TYPES}, 'provider': {'$ne': 'dashscope'}}
+
+
 class GPUControl:
     def __init__(self,db): self.db=db;self.collection=db['ai_runtime_controls']
     def paused(self): return bool((self.collection.find_one({'_id':'gpu'}) or {}).get('paused'))
     def state(self):
         row=self.collection.find_one({'_id':'gpu'}) or {}
-        running=list(self.db.ai_jobs.find({'type':{'$in':GPU_TYPES},'status':'running'},
+        running=list(self.db.ai_jobs.find({**GPU_JOBS,'status':'running'},
             {'_id':1,'type':1,'phase':1,'request.name':1,'request.shot_id':1}))
-        queued=self.db.ai_jobs.count_documents({'type':{'$in':GPU_TYPES},'status':'queued'})
-        held=self.db.ai_jobs.count_documents({'type':{'$in':GPU_TYPES},'status':'queued','scheduling_paused':True})
+        queued=self.db.ai_jobs.count_documents({**GPU_JOBS,'status':'queued'})
+        held=self.db.ai_jobs.count_documents({**GPU_JOBS,'status':'queued','scheduling_paused':True})
         return {'paused':bool(row.get('paused')),'updated_at':row.get('updated_at'),'reason':row.get('reason',''),
             'maintenance':bool(row.get('maintenance')),'last_release':row.get('last_release'),
             'mode':'draining' if row.get('paused') and running else 'paused' if row.get('paused') else 'accepting',
@@ -34,13 +37,13 @@ class GPUControl:
         if not row:raise ConfigError('gpu_maintenance_in_progress',409)
         return self.state()
     def job_pause(self,id,paused):
-        row=self.db.ai_jobs.find_one_and_update({'_id':str(id),'type':{'$in':GPU_TYPES},'status':'queued'},
+        row=self.db.ai_jobs.find_one_and_update({'_id':str(id),**GPU_JOBS,'status':'queued'},
             {'$set':{'scheduling_paused':paused,'scheduling_updated_at':utcnow()}},return_document=ReturnDocument.AFTER)
         if not row:raise ConfigError('only_queued_gpu_job_can_pause',409)
         return {'id':row['_id'],'status':row['status'],'scheduling_paused':bool(row.get('scheduling_paused'))}
 
     def archive_job(self,id):
-        id=str(id);row=self.db.ai_jobs.find_one({'_id':id,'type':{'$in':GPU_TYPES}})
+        id=str(id);row=self.db.ai_jobs.find_one({'_id':id,**GPU_JOBS})
         if not row:raise ConfigError('gpu_job_not_found',404)
         if row['status']=='cancelled' and row.get('archived_at'):
             return {'id':id,'status':'cancelled','already_archived':True}
@@ -103,10 +106,10 @@ class ComfyControl:
     def identify_task(self,record,state):
         prompt_id=str(record[1]);extra=record[3] if len(record)>3 and isinstance(record[3],dict) else {}
         token=extra.get('prism_submission_id');task={'prompt_id':prompt_id,'state':state,'origin':'external'}
-        candidates=list(self.db.ai_jobs.find({'type':{'$in':GPU_TYPES},'$or':[
+        candidates=list(self.db.ai_jobs.find({**GPU_JOBS,'$or':[
             {'windows.prompt_id':prompt_id},{'execution.prompt_id':prompt_id},{'executions.prompt_id':prompt_id},{'retry_events.execution.prompt_id':prompt_id}]}).limit(2))
         if not candidates and isinstance(token,str):
-            candidate=self.db.ai_jobs.find_one({'_id':token.split(':',1)[0],'type':{'$in':GPU_TYPES}})
+            candidate=self.db.ai_jobs.find_one({'_id':token.split(':',1)[0],**GPU_JOBS})
             if candidate:
                 executions=[candidate.get('execution') or {}]+candidate.get('executions',[])+candidate.get('windows',[])+[e.get('execution') or {} for e in candidate.get('retry_events',[])]
                 if any(e.get('submission_id')==token for e in executions):candidates=[candidate]
@@ -156,7 +159,7 @@ class ComfyControl:
         held=[];released=[];status='failed'
         try:
             # A job may be between claim and resource acquisition; refuse while any is running.
-            if self.db.ai_jobs.count_documents({'type':{'$in':GPU_TYPES},'status':'running'}):raise ConfigError('gpu_jobs_still_running',409)
+            if self.db.ai_jobs.count_documents({**GPU_JOBS,'status':'running'}):raise ConfigError('gpu_jobs_still_running',409)
             for group in sorted({i['group'] for i in instances}):
                 try:self.db.ai_resources.insert_one({'_id':group,'job_id':'maintenance:'+token,'created_at':stamp})
                 except DuplicateKeyError:raise ConfigError('gpu_resource_busy_or_unresolved',409) from None
