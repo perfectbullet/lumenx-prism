@@ -12,6 +12,10 @@ def jobs_store(jobs=Depends(get_jobs)):return IDV2VJobs(jobs.collection.database
 @router.get('/tools/idv2v-video',include_in_schema=False)
 def page():return console_page('idv2v-video.html')
 
+@router.get('/tools/idv2v-mask-test',include_in_schema=False)
+def mask_test_page():return console_page('idv2v-mask-test.html')
+
+
 @router.get('/v1/idv2v/profiles',dependencies=[Depends(require_service_auth)])
 def list_profiles(response:Response,configs=Depends(get_model_configs)):
     response.headers['Cache-Control']='no-store';return config_operation(lambda:profiles(configs))
@@ -29,15 +33,17 @@ def prepare(payload:PreparationRequest,response:Response,idempotency_key:str=Hea
 def generate(payload:GenerationRequest,response:Response,idempotency_key:str=Header(...,min_length=1,max_length=200),jobs=Depends(jobs_store),configs=Depends(get_model_configs),media=Depends(get_media)):
     return submit_operation(payload,idempotency_key,GENERATION,jobs,configs,media,response)
 
-def listing(jobs,kind,limit,offset,source=None,case=None,plan=None):
+def listing(jobs,kind,limit,offset,source=None,case=None,plan=None,*,mask_tests_only=False):
     query={'type':kind}
+    if mask_tests_only:
+        query.update({'request.control_mode':'sam3_person','request.sam3_prompt':{'$type':'string'}})
     for k,v in [('request.source_video_media_id',source),('request.context.case_id',case),('request.context.style_plan_id',plan)]:
         if v:query[k]=str(v)
-    return {'items':[jobs.detail(r['_id']) for r in jobs.collection.find(query).sort('created_at',-1).skip(offset).limit(limit)],'total':jobs.collection.count_documents(query),'limit':limit,'offset':offset}
+    return {'items':[jobs.detail(r['_id']) for r in jobs.collection.find(query).sort([('created_at',-1),('_id',-1)]).skip(offset).limit(limit)],'total':jobs.collection.count_documents(query),'limit':limit,'offset':offset}
 
 @router.get('/v1/idv2v/preparations',dependencies=[Depends(require_service_auth)])
-def preparations(response:Response,source_video_media_id:UUID|None=None,limit:int=Query(20,ge=1,le=50),offset:int=Query(0,ge=0,le=10000),jobs=Depends(jobs_store)):
-    response.headers['Cache-Control']='no-store';return config_operation(lambda:listing(jobs,PREPARATION,limit,offset,source_video_media_id))
+def preparations(response:Response,source_video_media_id:UUID|None=None,limit:int=Query(20,ge=1,le=50),offset:int=Query(0,ge=0,le=10000),mask_tests_only:bool=False,jobs=Depends(jobs_store)):
+    response.headers['Cache-Control']='no-store';return config_operation(lambda:listing(jobs,PREPARATION,limit,offset,source_video_media_id,mask_tests_only=mask_tests_only))
 
 @router.get('/v1/idv2v/jobs',dependencies=[Depends(require_service_auth)])
 def jobs_list(response:Response,filters:HistoryFilters=Depends(),case_id:str|None=Query(None,max_length=120),style_plan_id:UUID|None=None,limit:int=Query(20,ge=1,le=50),offset:int=Query(0,ge=0,le=10000),jobs=Depends(jobs_store)):

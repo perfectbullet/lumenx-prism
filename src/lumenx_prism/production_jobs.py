@@ -14,8 +14,12 @@ from .comfy_videos import snapshot
 
 class ProductionJobs(ImageJobs):
     @staticmethod
-    def digest(kind,payload):
+    def digest(kind,payload,*,legacy_h3_dimensions=False):
         data=payload.model_dump(mode='json')
+        if data.get('engine')=='standalone':
+            if data.get('output_fps') is None:data.pop('output_fps',None)
+            if legacy_h3_dimensions and data['mode']=='fl2va' and data['width'] is None:
+                data.update(width=1344,height=768)
         if data.get('work_context') is None:data.pop('work_context',None)
         if kind=='identity_detection' and data.get('source') is None:data.pop('source',None)
         if kind=='identity_calibration':
@@ -26,8 +30,17 @@ class ProductionJobs(ImageJobs):
         return hashlib.sha256(json.dumps({'type':kind,'input':data},sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     def existing_for(self,kind,key,payload):
         row=self.collection.find_one({'idempotency_key':key})
-        if row and (row['type']!=kind or row['request_hash']!=self.digest(kind,payload)): raise ConfigError('idempotency_conflict',409)
+        if row and (row['type']!=kind or not self.matches_digest(kind,payload,row['request_hash'],row['request'])):
+            raise ConfigError('idempotency_conflict',409)
         return self.public(row) if row else None
+
+    @classmethod
+    def matches_digest(cls,kind,payload,digest,saved_request):
+        return digest==cls.digest(kind,payload) or (
+            saved_request.get('mode')=='fl2va' and 'output_fps' not in saved_request
+            and getattr(payload,'output_fps',None) is None
+            and digest==cls.digest(kind,payload,legacy_h3_dimensions=True)
+        )
     def submit_new(self,kind,payload,key,configs,media):
         self.ensure_indexes();old=self.existing_for(kind,key,payload)
         if old:return old
@@ -104,10 +117,11 @@ class ProductionJobs(ImageJobs):
             prompt=planning_prompt(payload)
         elif kind=='video_generation' and request.get('prompt_mode')=='raw':
             config=configs.resolve_production_model(kind,payload.model_config_id)
-            from .h3_standalone import references as standalone_references
+            from .h3_standalone import references as standalone_references, resolve_size
             refs=media.snapshot(payload.reference_media_ids) if request.get('engine')!='standalone' else standalone_references(payload,media)
             if request.get('engine')!='standalone' and any(r['kind']!='image' for r in refs):raise ConfigError('image_reference_required',422)
             for r in refs:media.read_verified(r['id'],r['sha256'])
+            if request.get('engine')=='standalone':request=resolve_size(request,refs)
             prompt=payload.prompt;workflow=snapshot(request)
         elif kind in ('video_generation','video_assembly'):
             draft=Drafts(self.collection.database).get(payload.draft_id)

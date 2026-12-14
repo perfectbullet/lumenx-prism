@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SAM3 蒙版测试 · Prism</title>
+<link rel="stylesheet" href="/static/entities.css">
+<link rel="stylesheet" href="/static/idv2v-mask-test.css?v=4">
+<script defer src="/static/idv2v-mask-test.js?v=7"></script>
+</head>
+<body>
+<main class="mask-lab">
+<header class="page-header">
+  <div><div class="eyebrow">LUMENX PRISM / ID-V2V</div><h1>SAM3 蒙版测试</h1></div>
+  <nav aria-label="制作工具"><a href="/tools/idv2v-video">ID-V2V 视频生成</a></nav>
+</header>
+<form id="extract-form" class="card mask-extract" aria-label="提取 SAM3 蒙版">
+  <div class="mask-actions">
+    <label>源视频 <input id="extract-video" type="file" accept="video/*"></label>
+    <button id="use-sample-source" type="button">使用双人坐姿样例</button>
+    <label>提示词 <input id="extract-prompt" value="person:8" maxlength="160" required></label>
+    <label>任务名称 <input id="extract-name" maxlength="200" autocomplete="off"></label>
+    <label>画幅 <select id="extract-preset"><option value="auto">自动</option><option value="landscape">横屏</option><option value="portrait">竖屏</option></select></label>
+    <label>帧率 <select id="extract-fps"><option value="auto">自动</option><option value="25">25 fps</option><option value="24">24 fps</option></select></label>
+    <label>服务令牌 <input id="token" type="password" autocomplete="off"></label>
+    <button id="extract-submit" type="submit" class="primary">提取蒙版</button>
+  </div>
+  <p id="extract-status" role="status">上传最长 30 秒的单镜头视频（按所选帧率至少 17 帧），或选择样例原片。多个目标用英文逗号分开，例如 face:2, white shirt:1。</p>
+</form>
+<section class="card mask-workspace" aria-label="蒙版对比">
+  <div class="mask-actions">
+    <button id="sample" type="button">载入双人坐姿样例</button>
+    <a id="task" href="/tools/idv2v-video">查看原任务</a>
+    <label>视图 <select id="mode"><option value="overlay">叠图</option><option value="mask">黑白蒙版</option><option value="control">前景控制</option></select></label>
+    <label id="opacity-control">透明度 <input id="opacity" type="range" min="0" max="100" value="35"></label>
+    <label>放大 <select id="zoom"><option value="1">1×</option><option value="2">2×</option><option value="3">3×</option></select></label>
+  </div>
+  <div class="mask-timeline">
+    <button id="play" type="button" disabled>播放</button>
+    <button id="previous" type="button" aria-label="上一帧" disabled>‹</button>
+    <button id="next" type="button" aria-label="下一帧" disabled>›</button>
+    <input id="timeline" type="range" aria-label="帧位置" min="0" max="0" value="0" disabled>
+    <label>帧 <input id="frame" type="number" min="0" max="0" value="0" disabled></label>
+    <button id="jump" type="button" disabled>跳到 108</button>
+    <output id="timing">--</output>
+  </div>
+  <div class="mask-panels">
+    <figure><canvas id="source" aria-label="原片当前帧"></canvas><figcaption>原片</figcaption></figure>
+    <figure id="original-panel"><canvas id="original" aria-label="原蒙版当前帧"></canvas><figcaption id="original-caption">原蒙版</figcaption></figure>
+    <figure><canvas id="candidate" aria-label="测试蒙版当前帧"></canvas><figcaption id="candidate-caption">测试蒙版</figcaption></figure>
+  </div>
+  <div class="mask-footer">
+    <p id="status" role="status">正在加载样例…</p>
+    <a id="mask-download" download="sam3-mask.mp4" hidden>下载测试蒙版</a>
+    <a id="control-download" download="idv2v-control.mp4" hidden>下载控制视频</a>
+  </div>
+  <details>
+    <summary>对比本地视频</summary>
+    <form id="local-form" class="mask-actions">
+      <label>原片 <input id="source-file" required type="file" accept="video/*"></label>
+      <label>原黑白蒙版 <input id="original-file" required type="file" accept="video/*"></label>
+      <label>测试黑白蒙版 <input id="candidate-file" required type="file" accept="video/*"></label>
+      <label>帧率 <input id="fps" type="number" value="25" min="1" max="120" step="any" required></label>
+      <button type="submit">载入</button>
+    </form>
+    <p class="hint">使用同尺寸、同帧数的恒定帧率视频。白色为保留区域。</p>
+  </details>
+</section>
+<section class="card mask-history" aria-labelledby="history-heading">
+  <div class="history-heading">
+    <h2 id="history-heading">历史任务</h2>
+    <span id="history-status" role="status">正在读取…</span>
+    <button id="history-refresh" type="button">刷新</button>
+  </div>
+  <div class="history-columns" aria-hidden="true"><span>任务名称</span><span>任务时间</span><span>任务 ID</span><span>状态</span></div>
+  <ul id="history-list"></ul>
+  <div class="history-pages" id="history-pages" hidden>
+    <button id="history-prev" type="button">上一页</button>
+    <span id="history-page"></span>
+    <button id="history-next" type="button">下一页</button>
+  </div>
+</section>
+</main>
+</body>
+</html>

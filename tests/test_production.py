@@ -84,6 +84,7 @@ def test_video_resume_does_not_resubmit(setup,monkeypatch):
     monkeypatch.setattr('lumenx_prism.production_worker.put_video',lambda *a,**k:{'id':'video','has_audio':True})
     ProductionWorker(jobs,cfg,media,'replacement',['video_generation'],adapter_factory=lambda _:adapter).run_once()
     assert jobs.get(row['id'])['status']=='succeeded';adapter.submit.assert_not_called();assert not jobs.finish(old,result={})
+    adapter.cleanup.assert_called_once()
 
 def test_uncertain_video_keeps_gpu_lock(setup):
     db,jobs,cfg,media,_,_,draft=setup
@@ -93,6 +94,7 @@ def test_uncertain_video_keeps_gpu_lock(setup):
     adapter=Mock();adapter.locate.return_value=None
     ProductionWorker(jobs,cfg,media,'replacement',['video_generation'],adapter_factory=lambda _:adapter).run_once()
     assert jobs.get(row['id'])['error_code']=='execution_outcome_unknown';adapter.submit.assert_not_called()
+    adapter.cleanup.assert_not_called()
     assert db.ai_resources.find_one() is not None
     jobs.recover_video(row['id']);assert jobs.get(row['id'])['status']=='queued'
 

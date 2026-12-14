@@ -9,7 +9,8 @@ from .storyboards import parse_board,validate_board
 from .comfy_videos import ComfyVideos,build,snapshot
 from .llm_adapter import LLMAdapter
 from .model_configs import ConfigError
-from .video_media import put_video,assemble
+from .video_media import put_video,assemble,retime_h3
+from .h3_standalone import native_size,output_timing
 
 class ProductionWorker:
     def __init__(self,jobs,configs,media,worker_id,kinds,lease_seconds=60,adapter_factory=ComfyVideos,llm_factory=LLMAdapter):
@@ -119,7 +120,8 @@ class ProductionWorker:
                         board=BoardInput.model_validate(job['request']);content=parse_board(raw,board)
                         result={'content':content.model_dump(mode='json'),'checks':validate_board(content,board)}
                 else:
-                    if job['workflow_snapshot']!=snapshot(job['request']):raise ConfigError('workflow_changed')
+                    request=job['request']
+                    if job['workflow_snapshot']!=snapshot(request):raise ConfigError('workflow_changed')
                     params=VideoParameters.model_validate(config['parameters']);group=params.resource_group
                     if not self.jobs.acquire(job,group):
                         self.jobs.defer(job,retry_seconds=params.queue_retry_seconds);deferred=True;return True
@@ -155,11 +157,13 @@ class ProductionWorker:
                         if timing:
                             ex['timing']=timing
                             save(execution=ex,execution_timing=aggregate([{'prompt_id':ex['prompt_id'],**timing}],1))
-                        if history and history.get('status',{}).get('status_str')=='error':
-                            release=True;raise ConfigError('comfy_execution_failed',502)
-                        if history and history.get('status',{}).get('completed'):
+                        upstream_status=history.get('status',{}) if history else {}
+                        if upstream_status.get('completed') or upstream_status.get('status_str')=='error':
                             release=True
-                            if history['status'].get('status_str')!='success':raise ConfigError('comfy_execution_failed',502)
+                            if not lost.is_set():
+                                from .gpu_cache import finish_cleanup
+                                finish_cleanup(adapter,self.jobs,job,group)
+                            if upstream_status.get('status_str')!='success':raise ConfigError('comfy_execution_failed',502)
                             break
                         done.wait(params.poll_seconds)
                     else:raise ConfigError('comfy_execution_timeout')
@@ -167,9 +171,23 @@ class ProductionWorker:
                     outputs=history.get('outputs',{}).get('92',{})
                     descriptors=outputs.get('images') or outputs.get('videos') or outputs.get('gifs') or []
                     if len(descriptors)!=1:raise ConfigError('comfy_output_invalid',502)
+                    standalone=request.get('engine')=='standalone'
+                    expected=None
+                    transcode=False
+                    if standalone:
+                        native_frames,fps,frames=output_timing(request)
+                        if request['mode']=='fl2va':
+                            width,height=request['width'],request['height']
+                            transcode=(frames,fps)!=(native_frames,24) or native_size(width,height)!=(width,height)
+                            if transcode or request.get('output_fps') is not None or request['duration_seconds']<4:
+                                expected=(width,height,fps,frames)
                     for attempt in range(3):
                         try:
-                            artifact=put_video(self.media,adapter.download(descriptors[0]),job['_id'])
+                            content=adapter.download(descriptors[0])
+                            if transcode:
+                                save(phase='resampling')
+                                content=retime_h3(content,native_frames,expected,self.media.root)
+                            artifact=put_video(self.media,content,job['_id'],expected=expected)
                             break
                         except Exception:
                             if attempt==2:raise
@@ -178,9 +196,8 @@ class ProductionWorker:
                     result={'artifacts':[artifact],'review_required':True}
                     if job['request'].get('prompt_mode')=='raw':
                         result['requested_duration']=job['request']['duration_seconds']
-                        if job['request'].get('engine')=='standalone':
-                            from .h3_standalone import frame_count
-                            result.update(mode=job['request']['mode'],frame_count=frame_count(job['request']['duration_seconds']),fps=24)
+                        if standalone:
+                            result.update(mode=request['mode'],frame_count=frames,fps=fps)
                     else:
                         result.update(shot_id=job['request']['shot_id'],requested_duration=job['request']['shot']['duration'])
             save(completed_result=result,phase='finalizing')

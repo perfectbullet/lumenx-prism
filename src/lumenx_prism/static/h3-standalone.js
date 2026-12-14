@@ -11,8 +11,15 @@ async function api(url,options={}){const c=new AbortController(),t=setTimeout(()
 async function json(url,options){return(await api(url,options)).json();}
 async function locked(fn){if(busy)return;busy=true;$('generate').disabled=true;for(const id of ['files','firstFile','lastFile','videoFiles','audioFiles'])$(id).disabled=true;$('restore').disabled=true;$('retry').disabled=true;$('updateTask').disabled=true;try{await fn();}catch(e){status(e.message,true);}finally{busy=false;$('generate').disabled=false;for(const id of ['files','firstFile','lastFile','videoFiles','audioFiles'])$(id).disabled=false;$('restore').disabled=!current;$('retry').disabled=!current||current.status!=='failed';$('updateTask').disabled=!updateTarget;}}
 function orderedRefs(){return [...refs].sort((a,b)=>({first:0,last:1,image:2,video:3,audio:4}[a.role||a.kind])-({first:0,last:1,image:2,video:3,audio:4}[b.role||b.kind]));}
+function updateSizeHint(){
+ if(mode!=='fl2va')return;
+ const first=refs.find(r=>r.role==='first');
+ for(const key of ['width','height'])$(key).placeholder=first?.[key]||'跟随首帧';
+ $('sizeHint').textContent=first?.width?'留空沿用首帧 '+first.width+' × '+first.height+'，也可同时填写宽高覆盖。':'上传首帧后自动使用其宽高。';
+}
 async function renderReferences(){
  const seq=++referenceSeq;for(const u of previewUrls)URL.revokeObjectURL(u);previewUrls=[];$('references').replaceChildren();refs=orderedRefs();let image=0,video=0,audio=0;
+ updateSizeHint();frameHint();
  for(const r of refs){const c=node('article'),tag=r.kind==='image'?'img':r.kind==='video'?'video':'audio',preview=node(tag);if(tag!=='img'){preview.controls=true;preview.preload='none';}else preview.alt='参考图片';
  let label=r.role==='first'?'首帧 · <Picture 1>':r.role==='last'?'尾帧 · <Picture 2>':r.kind==='image'?'<Picture '+(++image)+'>':r.kind==='video'?'<Video '+(++video)+'>'+(r.use_audio?' · 原声 <Audio '+(++audio)+'>':''):'<Audio '+(++audio)+'>';
  c.append(preview,node('strong',label),node('small',r.name||r.id));
@@ -24,13 +31,22 @@ async function renderReferences(){
 }
 for(const [id,kind,role] of [['files','image',null],['firstFile','image','first'],['lastFile','image','last'],['videoFiles','video',null],['audioFiles','audio',null]])$(id).onchange=()=>locked(async()=>{
  const input=$(id),files=Array.from(input.files),limit={image:20,video:128,audio:32}[kind],count={image:9,video:3,audio:3}[kind];
- try{if(!role&&refs.filter(r=>r.kind===kind).length+files.length>count)throw Error('此类参考最多 '+count+' 个');for(const f of files){if(f.size>limit*1024*1024)throw Error('文件不能超过 '+limit+' MB');status('正在保存与校验：'+f.name);const form=new FormData();form.append('file',f);const a=await json(kind==='image'?'/v1/media':'/v1/media/references/'+kind,{method:'POST',body:form});if(role)refs=refs.filter(r=>r.role!==role);refs.push({id:a.id,name:f.name,kind,role,has_audio:a.has_audio,use_audio:false});}status('素材已保存，请核对参考标签后提交。');}finally{input.value='';await renderReferences();}
+ try{if(!role&&refs.filter(r=>r.kind===kind).length+files.length>count)throw Error('此类参考最多 '+count+' 个');for(const f of files){if(f.size>limit*1024*1024)throw Error('文件不能超过 '+limit+' MB');status('正在保存与校验：'+f.name);const form=new FormData();form.append('file',f);const a=await json(kind==='image'?'/v1/media':'/v1/media/references/'+kind,{method:'POST',body:form});if(role)refs=refs.filter(r=>r.role!==role);refs.push({id:a.id,name:f.name,kind,role,width:a.width,height:a.height,has_audio:a.has_audio,use_audio:false});}status('素材已保存，请核对参考标签后提交。');}finally{input.value='';await renderReferences();}
 });
 function payload(){
  const seed=Number($('seed').value);if(!/^\d+$/.test($('seed').value)||!Number.isSafeInteger(seed)||seed<0)throw Error('种子须为0～9007199254740991整数');
- const width=Number($('width').value),height=Number($('height').value);if(width%32||height%32||width*height>2000000)throw Error('尺寸为32的倍数，总像素不超过2 MP');
+ const width=$('width').valueAsNumber||null,height=$('height').valueAsNumber||null;
+ if(mode==='fl2va'?(width===null)!==(height===null):width%32||height%32||width*height>2000000)
+  throw Error(mode==='fl2va'?'宽度和高度须同时设置或同时留空':'尺寸为32的倍数，总像素不超过2 MP');
  const p={engine:'standalone',mode,prompt_mode:'raw',name:$('name').value.trim(),prompt:$('prompt').value,width,height,duration_seconds:Number($('duration').value),seed,steps:Number($('steps').value),generate_audio:$('audio').value==='true',ref_image_size:$('precision').value,reference_media_ids:[],reference_audio_media_ids:[],video_references:[]};
- if(mode==='fl2va'){p.first_frame_media_id=refs.find(r=>r.role==='first')?.id;if(!p.first_frame_media_id)throw Error('请上传首帧');p.last_frame_media_id=refs.find(r=>r.role==='last')?.id||null;}
+ if(mode==='fl2va'){
+  p.first_frame_media_id=refs.find(r=>r.role==='first')?.id;
+  if(!p.first_frame_media_id)throw Error('请上传首帧');
+  p.last_frame_media_id=refs.find(r=>r.role==='last')?.id||null;
+  const output=fl2vaTiming();
+  if(output.frames<(p.last_frame_media_id?2:1))throw Error('目标时长不足以容纳所需帧数');
+  p.output_fps=output.fps;
+ }
  if(mode==='ref2va'){if(!refs.length)throw Error('请至少上传一种参考素材');p.reference_media_ids=refs.filter(r=>r.kind==='image').map(r=>r.id);p.reference_audio_media_ids=refs.filter(r=>r.kind==='audio').map(r=>r.id);p.video_references=refs.filter(r=>r.kind==='video').map(r=>({media_id:r.id,use_audio:!!r.use_audio}));}
  return p;
 }
@@ -64,11 +80,16 @@ function detectionLink(jobId, revision, mediaId){
  const query=new URLSearchParams({source_job_id:jobId,input_revision:String(revision),video_media_id:mediaId});
  const link=node('a','去做人物一致性检测');link.href='/tools/identity-detection?'+query;return link;
 }
-async function select(id){const seq=++detailSeq,j=await json('/v1/jobs/'+encodeURIComponent(id));if(seq!==detailSeq)return;if(j.type!=='video_generation'||j.request?.engine!=='standalone'||j.request?.mode!==mode)throw Error('不是本工具的独立 H3 任务。');const previous=current;current=j;put('job',j.id);$('restore').disabled=busy;$('retry').disabled=busy||j.status!=='failed';renderTaskSummary(j);if($('inputVersions').open)loadVersions().catch(e=>status(e.message,true));$('snapshot').textContent=JSON.stringify({input_revision:j.input_revision||1,execution_timing:j.execution_timing,input:j.request,prompt:j.effective_prompt,references:j.reference_snapshot,workflow:j.workflow_snapshot,model:j.requested_model},null,2);for(const b of $('history').querySelectorAll('button'))b.setAttribute('aria-current',String(b.dataset.id===j.id));if(previous?.id===j.id&&JSON.stringify(previous.result)===JSON.stringify(j.result)&&(!j.result?.artifacts?.length||videoUrl))return;$('results').replaceChildren();if(videoUrl)URL.revokeObjectURL(videoUrl);videoUrl=null;const a=j.result?.artifacts?.[0];if(!a){$('results').append(node('p',j.status==='cancelled'?'任务已取消并归档，不会继续执行。':j.status==='failed'?'生成失败。点击“重试本任务”按原输入重试，保留任务编号和顺序；修改输入请使用“恢复原输入”后新建任务。':'任务在后台执行，此处自动更新。'));return;}const blob=await(await api('/v1/media/'+a.id+'/download')).blob();if(seq!==detailSeq)return;videoUrl=URL.createObjectURL(blob);const v=node('video');v.controls=true;v.preload='metadata';v.src=videoUrl;const link=node('a','下载原视频');link.href=videoUrl;link.download=a.id+'.mp4';$('results').append(v,node('p',Number(a.duration_seconds).toFixed(2)+' 秒 · '+a.width+'×'+a.height+' · '+(a.has_audio?'含音轨':'无音轨')),link);if(mode==='ref2va'&&j.status==='succeeded'){const detect=detectionLink(j.id,j.input_revision||1,a.id);$('results').append(document.createTextNode(' · '),detect);}}
+async function select(id){const seq=++detailSeq,j=await json('/v1/jobs/'+encodeURIComponent(id));if(seq!==detailSeq)return;if(j.type!=='video_generation'||j.request?.engine!=='standalone'||j.request?.mode!==mode)throw Error('不是本工具的独立 H3 任务。');const previous=current;current=j;put('job',j.id);$('restore').disabled=busy;$('retry').disabled=busy||j.status!=='failed';renderTaskSummary(j);if($('inputVersions').open)loadVersions().catch(e=>status(e.message,true));$('snapshot').textContent=JSON.stringify({input_revision:j.input_revision||1,execution_timing:j.execution_timing,input:j.request,prompt:j.effective_prompt,references:j.reference_snapshot,workflow:j.workflow_snapshot,model:j.requested_model},null,2);for(const b of $('history').querySelectorAll('button'))b.setAttribute('aria-current',String(b.dataset.id===j.id));if(previous?.id===j.id&&JSON.stringify(previous.result)===JSON.stringify(j.result)&&(!j.result?.artifacts?.length||videoUrl))return;$('results').replaceChildren();if(videoUrl)URL.revokeObjectURL(videoUrl);videoUrl=null;const a=j.result?.artifacts?.[0];if(!a){$('results').append(node('p',j.status==='cancelled'?'任务已取消并归档，不会继续执行。':j.status==='failed'?'生成失败。点击“重试本任务”按原输入重试，保留任务编号和顺序；修改输入请使用“恢复原输入”后新建任务。':'任务在后台执行，此处自动更新。'));return;}const blob=await(await api('/v1/media/'+a.id+'/download')).blob();if(seq!==detailSeq)return;videoUrl=URL.createObjectURL(blob);const v=node('video');v.controls=true;v.preload='metadata';v.src=videoUrl;const link=node('a','下载原视频');link.href=videoUrl;link.download=a.id+'.mp4';$('results').append(v,node('p',(mode==='fl2va'?Number(Number(a.duration_seconds).toFixed(4)):Number(a.duration_seconds).toFixed(2))+' 秒 · '+a.width+'×'+a.height+' · '+(mode==='fl2va'?j.result.fps+' fps · '+j.result.frame_count+' 帧 · ':'')+(a.has_audio?'含音轨':'无音轨')),link);if(mode==='ref2va'&&j.status==='succeeded'){const detect=detectionLink(j.id,j.input_revision||1,a.id);$('results').append(document.createTextNode(' · '),detect);}}
 $('imageForm').onsubmit=e=>{e.preventDefault();locked(async()=>{const p=payload(),fingerprint=await PrismRequests.fingerprint(JSON.stringify(p));if(!pending||pending.fingerprint!==fingerprint){pending={fingerprint,key:PrismRequests.createRequestId()};put('pending',JSON.stringify(pending));}status('正在提交视频任务…');const j=await json(endpoint,{method:'POST',headers:{'Idempotency-Key':pending.key},body:JSON.stringify(p)});pending=null;put('pending',null);put('job',j.id);updateTarget=null;showEditNotice();status('任务已保存并进入 GPU 队列，可离开页面。');await select(j.id);offset=0;await history();});};
 $('retry').onclick=()=>locked(async()=>{if(!current||current.status!=='failed')return;const id=current.id,k='retry.'+id;let key=get(k);if(!key){key=PrismRequests.createRequestId();put(k,key);}status('正在核对原执行并重试…');const j=await json('/v1/jobs/'+id+'/retry-video',{method:'POST',headers:{'Idempotency-Key':key}});put(k,null);await select(id);await history();status(j.retry_mode==='recover'?'已恢复原任务查询与结果回收，不重复生成；编号和顺序不变。':'已按原输入重新排队，编号与原顺序保留。');});
 $('restore').onclick=()=>locked(async()=>{if(!current)return;const r=current.request;for(const [id,key]of [['name','name'],['prompt','prompt'],['duration','duration_seconds'],['width','width'],['height','height'],['seed','seed'],['steps','steps'],['precision','ref_image_size']])$(id).value=r[key];$('audio').value=String(r.generate_audio);refs=[];
- if(mode==='fl2va'){if(r.first_frame_media_id)refs.push({id:r.first_frame_media_id,kind:'image',role:'first'});if(r.last_frame_media_id)refs.push({id:r.last_frame_media_id,kind:'image',role:'last'});}
+ if(mode==='fl2va'){
+  $('fps').value=r.output_fps??24;
+  for(const [id,role] of [[r.first_frame_media_id,'first'],[r.last_frame_media_id,'last']]){
+   if(id)refs.push({...current.reference_snapshot?.find(x=>x.id===id),id,kind:'image',role});
+  }
+ }
  else{refs.push(...r.reference_media_ids.map(id=>({id,kind:'image'})),...r.video_references.map(v=>({id:v.media_id,kind:'video',use_audio:v.use_audio,has_audio:current.reference_snapshot?.find(x=>x.id===v.media_id)?.has_audio})),...r.reference_audio_media_ids.map(id=>({id,kind:'audio'})));}
  await renderReferences();frameHint();updateTarget={id:current.id,revision:current.input_revision||1,name:r.name||labels[mode]};showEditNotice();status('已恢复本版输入；可更新原任务或新建任务。');});
 function showEditNotice(){$('editNotice').hidden=!updateTarget;$('updateTask').disabled=busy||!updateTarget;if(updateTarget)$('editText').textContent='正在编辑：'+updateTarget.name+' · 输入第 '+updateTarget.revision+' 版；更新保留原任务编号和顺序。';}
@@ -79,9 +100,37 @@ $('inputVersions').ontoggle=()=>{if($('inputVersions').open)loadVersions().catch
 async function openVersion(v){const sourceJobId=current.id;for(const u of versionUrls)URL.revokeObjectURL(u);versionUrls=[];$('versionTitle').textContent='输入第 '+v.version+' 版的生成结果';$('versionOutput').replaceChildren(node('p','正在读取视频…'));$('versionDialog').showModal();const a=v.result.artifacts[0],blob=await(await api('/v1/media/'+a.id+'/download')).blob();if(!$('versionDialog').open)return;const url=URL.createObjectURL(blob);versionUrls.push(url);const video=node('video');video.controls=true;video.src=url;const link=node('a','下载该版视频');link.href=url;link.download=a.id+'.mp4';$('versionOutput').replaceChildren(video,link);if(mode==='ref2va')$('versionOutput').append(detectionLink(sourceJobId,v.version,a.id));}
 $('closeVersion').onclick=()=>$('versionDialog').close();$('versionDialog').addEventListener('close',()=>{for(const u of versionUrls)URL.revokeObjectURL(u);versionUrls=[];$('versionOutput').replaceChildren();});
 $('random').onclick=()=>$('seed').value=PrismRequests.randomSeed();
-function aligned(){const n=Math.max(5,Math.round(Number($('duration').value)*24));return n+(5-n%17+17)%17;}
-function frameHint(){$('frameHint').textContent='24 fps · 对齐后 '+aligned()+' 帧 · 预计 '+(aligned()/24).toFixed(2)+' 秒';}
-$('duration').oninput=frameHint;frameHint();
+function fl2vaTiming(){
+ const fps=$('fps').valueAsNumber, product=$('duration').valueAsNumber*fps;
+ const frames=Math.round(product+Number.EPSILON*Math.max(1,product));
+ return {fps,frames};
+}
+function aligned(){
+ const target=fl2vaTiming();
+ const n=Math.max(5,mode==='fl2va'?Math.floor((48*target.frames+target.fps)/(2*target.fps)):
+  Math.round(Number($('duration').value)*24));
+ return n+(5-n%17+17)%17;
+}
+function frameHint(){
+ if(mode!=='fl2va'){
+  $('frameHint').textContent='24 fps · 对齐后 '+aligned()+' 帧 · 预计 '+(aligned()/24).toFixed(2)+' 秒';
+  return;
+ }
+ const {fps,frames}=fl2vaTiming(), minimum=refs.some(r=>r.role==='last')?2:1;
+ $('frameHint').textContent=!$('duration').validity.valid||!$('fps').validity.valid?'请输入有效的时长和帧率。':
+  frames<minimum?'目标时长不足以容纳 '+minimum+' 帧。':
+  '输出 '+frames+' 帧 · '+fps+' fps · '+Number((frames/fps).toFixed(4))+' 秒｜H3 生成 '+aligned()+' 帧';
+}
+if(mode==='fl2va'){
+ $('duration').min='0.04';$('duration').step='any';
+ $('fpsLabel').hidden=false;$('fps').disabled=false;
+ for(const key of ['width','height']){
+  const field=$(key);field.value='';field.required=false;field.min='2';field.max='4096';field.step='1';
+ }
+ $('samplingHint').textContent='H3 按 24 fps 和 17k+5 帧生成，成片按目标帧率和整帧时长输出。低于 4 秒属于短片测试范围。';
+ updateSizeHint();
+}
+$('duration').oninput=frameHint;$('fps').oninput=frameHint;frameHint();
 $('modeTitle').textContent=labels[mode];document.title=labels[mode]+' · LumenX Prism';$('frameInputs').hidden=mode!=='fl2va';$('referenceInputs').hidden=mode!=='ref2va';$('precisionLabel').hidden=mode!=='ref2va';
 $('promptHelp').textContent=mode==='ref2va'?'六段结构：subject_definitions、summary、retention_analysis、detailed_description、overall_soundscape、non_diegetic_music。图片为 <Picture N>、视频为 <Video N>；启用的视频原声先占用 <Audio N> 编号，再编号独立音频。':'三段结构：integrated_multimodal_description、overall_soundscape、non_diegetic_music。FL2VA 在开头说明首帧在 0 秒、尾帧在结束时的对应关系。';
 $('workflowHelp').textContent='入口：'+(mode==='ref2va'?'MiniMaxH3ReferenceToVideo':'MiniMaxH3ImageToVideo')+'；权重：'+(mode==='fl2va'?'FL2VA 专用':'Ref2VA')+'；模板：h3-'+mode+'-standalone-v1.json';

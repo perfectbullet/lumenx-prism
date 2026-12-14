@@ -21,7 +21,7 @@ class MediaStore:
 
     @staticmethod
     def public(row):
-        return {k:row[k] for k in ('id','kind','mime_type','size_bytes','sha256','width','height','created_at','duration_seconds','fps','has_audio','source_sha256') if k in row}
+        return {k:row[k] for k in ('id','kind','mime_type','size_bytes','sha256','width','height','created_at','duration_seconds','fps','frame_count','has_audio','source_sha256') if k in row}
 
     def put(self, content, *, job_id=None, artifact_key=None):
         if not content or len(content) > MAX_BYTES:

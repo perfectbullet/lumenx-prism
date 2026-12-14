@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>视频生成对比 · Prism</title>
+<link rel="stylesheet" href="/static/entities.css">
+<link rel="stylesheet" href="/static/video-style-transfer.css">
+<link rel="stylesheet" href="/static/video-compare.css?v=3">
+<script type="module" src="/static/video-compare.js?v=3"></script>
+</head>
+<body>
+<main>
+  <header class="page-header">
+    <div><div class="eyebrow">LUMENX PRISM / VIDEO COMPARE</div><h1>视频生成对比</h1></div>
+    <nav></nav>
+  </header>
+  <section class="card">
+    <form id="compareForm" class="compare-form">
+      <label>ID-V2V 任务 ID<input name="idv2v_job_id" required placeholder="粘贴已完成的任务 ID" autocomplete="off" spellcheck="false"></label>
+      <label>Remake 任务 ID<input name="remake_job_id" required placeholder="粘贴已完成的任务 ID" autocomplete="off" spellcheck="false"></label>
+      <button class="primary" type="submit">生成对比视频</button>
+      <label class="compare-auth">服务令牌<input id="token" type="password" autocomplete="off"></label>
+    </form>
+    <p id="status" role="status"></p>
+  </section>
+  <section id="result" class="card compare-result" hidden>
+    <div class="section-heading">
+      <h2>对比视频</h2>
+      <div class="compare-actions">
+        <button id="frameToggle" type="button" aria-expanded="false" aria-controls="frameStepper" disabled>逐帧观看</button>
+        <a id="download" download="prism-video-comparison.mp4">下载 MP4</a>
+      </div>
+    </div>
+    <div id="frameStepper" class="compare-stepper" hidden>
+      <button id="framePrevious" type="button">上一帧</button>
+      <label>帧号<input id="frameIndex" type="number" min="0" step="1" value="0"></label>
+      <button id="frameNext" type="button">下一帧</button>
+      <span id="frameRange" class="hint"></span>
+    </div>
+    <div class="compare-columns"><span>原片</span><span>ID-V2V 生成</span><span>Remake 生成</span></div>
+    <video id="preview" aria-label="左原片，中间 ID-V2V，右 Remake" controls playsinline preload="metadata"></video>
+  </section>
+  <section class="card compare-result" aria-labelledby="historyTitle">
+    <div class="section-heading"><h2 id="historyTitle">历史记录</h2></div>
+    <form id="historyForm" class="compare-history-search">
+      <label>任务 ID<input id="historySearch" type="search" maxlength="36" placeholder="搜索任一侧任务 ID" autocomplete="off" spellcheck="false"></label>
+      <button type="submit">搜索</button>
+      <button id="historyRefresh" type="button">刷新</button>
+    </form>
+    <p id="historyStatus" class="hint" role="status"></p>
+    <ul id="historyList" class="compare-history"></ul>
+    <div id="historyPager" class="compare-actions" hidden>
+      <button id="historyPrevious" type="button">上一页</button>
+      <span id="historyPage" class="hint"></span>
+      <button id="historyNext" type="button">下一页</button>
+    </div>
+  </section>
+</main>
+</body>
+</html>

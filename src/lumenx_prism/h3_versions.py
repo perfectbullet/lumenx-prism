@@ -29,7 +29,7 @@ def apply_pending(db,id):
     record=db.ai_job_input_versions.find_one({'_id':row['pending_update_id']})
     if not record:return False
     current=row.get('input_revision',1)
-    previous={k:row.get(k) for k in ('status','error_code','execution_timing','execution','retry_events','finished_at')}
+    previous={k:row.get(k) for k in ('status','error_code','execution_timing','execution','retry_events','finished_at','cache_cleanup')}
     previous['result']=row.get('result') or row.get('completed_result')
     db.ai_job_input_versions.update_one({'_id':str(id)+':'+str(current)},{'$set':{'previous_run':previous}})
     values={**record['input'],'input_revision':record['version'],'status':'queued','phase':'queued',
@@ -38,7 +38,7 @@ def apply_pending(db,id):
         'retry_submission_id':str(id)+':input:'+str(record['version'])+':'+str(uuid4())}
     changed=db.ai_jobs.update_one({'_id':str(id),'status':row['status'],'attempt':row.get('attempt',0),
         'pending_update_id':record['_id'],'input_revision':current},
-        {'$set':values,'$unset':{'pending_update_id':'','pending_input_revision':'','completed_result':'','execution_timing':'','actual_model':'','usage':''}})
+        {'$set':values,'$unset':{'pending_update_id':'','pending_input_revision':'','completed_result':'','execution_timing':'','actual_model':'','usage':'','cache_cleanup':''}})
     if changed.modified_count:
         db.ai_job_input_versions.update_one({'_id':record['_id']},{'$set':{'state':'applied','applied_at':utcnow()}})
         return True
@@ -53,19 +53,22 @@ def update_task(repo,id,payload,key,expected,configs,media):
     record=db.ai_job_input_versions.find_one({'job_id':str(id),'key':key})
     digest=repo.digest('video_generation',payload)
     if record:
-        if record.get('request_hash')!=digest:raise ConfigError('idempotency_conflict',409)
+        if not repo.matches_digest('video_generation',payload,record.get('request_hash'),record['input']['request']):
+            raise ConfigError('idempotency_conflict',409)
     else:
         row=repo.collection.find_one({'_id':str(id)})
         if row.get('input_revision',1)!=expected:raise ConfigError('input_revision_conflict',409)
         config=configs.resolve_production_model('video_generation',payload.model_config_id)
         if row['request'].get('engine')!=payload.model_dump().get('engine') or row['request'].get('mode')!=payload.model_dump().get('mode'):raise ConfigError('h3_task_mode_mismatch',409)
-        from .h3_standalone import references as standalone_references
+        from .h3_standalone import references as standalone_references, resolve_size
         refs=media.snapshot(payload.reference_media_ids) if row['request'].get('engine')!='standalone' else standalone_references(payload,media)
         if row['request'].get('engine')!='standalone' and any(r['kind']!='image' for r in refs):raise ConfigError('image_reference_required',422)
         for r in refs:media.read_verified(r['id'],r['sha256'])
-        fresh={'request':payload.model_dump(mode='json'),'effective_prompt':payload.prompt,
+        request=payload.model_dump(mode='json')
+        if request.get('engine')=='standalone':request=resolve_size(request,refs)
+        fresh={'request':request,'effective_prompt':payload.prompt,
             'prompt_sha256':hashlib.sha256(payload.prompt.encode()).hexdigest(),'prompt_version':'h3-'+payload.mode+'-standalone-v1' if row['request'].get('engine')=='standalone' else 'h3-ref2va-raw-v1',
-            'reference_snapshot':refs,'workflow_snapshot':snapshot(payload.model_dump(mode='json')),'model_config':ModelConfigs.snapshot(config),
+            'reference_snapshot':refs,'workflow_snapshot':snapshot(request),'model_config':ModelConfigs.snapshot(config),
             'provider':config['provider'],'requested_model':config['model']}
         counter=repo.collection.find_one_and_update({'_id':str(id),'input_revision':expected},
             {'$inc':{'revision_sequence':1}},return_document=ReturnDocument.AFTER)
@@ -92,7 +95,9 @@ def versions(db,id):
     if not row:raise ConfigError('h3_task_not_found',404)
     initial(db,row);current=row.get('input_revision',1);items=[]
     for item in db.ai_job_input_versions.find({'job_id':str(id)}).sort('version',-1):
-        run={k:row.get(k) for k in ('status','result','error_code','execution_timing','finished_at')} if item['version']==current else {k:item.get('previous_run',{}).get(k) for k in ('status','result','error_code','execution_timing','finished_at')}
+        fields=('status','result','error_code','execution_timing','finished_at','cache_cleanup')
+        source=row if item['version']==current else item.get('previous_run',{})
+        run={key:source.get(key) for key in fields}
         items.append({'version':item['version'],'created_at':item['created_at'],'state':item['state'],
             'current':item['version']==current,'pending':item['version']==row.get('pending_input_revision'),
             'request':item['input']['request'],**run})

@@ -1044,3 +1044,6 @@ app.include_router(idv2v_router)
 
 from .remake_api import router as remake_router
 app.include_router(remake_router)
+
+from .video_compare_api import router as video_compare_router
+app.include_router(video_compare_router)

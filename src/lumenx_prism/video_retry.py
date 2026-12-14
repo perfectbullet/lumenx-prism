@@ -31,7 +31,8 @@ def retry_video(repo,id,key,configs,media,adapter_factory=ComfyVideos):
     if row.get('completed_result'):mode='recover'
     stamp=utcnow();event={'at':stamp,'mode':mode,'attempt':row.get('attempt',0),
         'error_code':row.get('error_code'),'finished_at':row.get('finished_at'),
-        'execution':row.get('execution'),'result':row.get('result'),'execution_timing':row.get('execution_timing')}
+        'execution':row.get('execution'),'result':row.get('result'),'execution_timing':row.get('execution_timing'),
+        **({'cache_cleanup':row['cache_cleanup']} if 'cache_cleanup' in row else {})}
     fields={'status':'queued','phase':'recovering' if mode=='recover' else 'queued',
         'error_code':None,'finished_at':None,'lease_until':None,'worker_id':None,
         'last_retry_key':key,'last_retry_at':stamp,'retry_mode':mode,'audit_synced':False,'not_before':stamp}
@@ -41,7 +42,7 @@ def retry_video(repo,id,key,configs,media,adapter_factory=ComfyVideos):
     else:
         fields.update(execution=None,result=None,started_at=None,duration_ms=None,
             retry_submission_id=str(id)+':retry:'+str(uuid4()))
-        unset={'completed_result':'','actual_model':'','usage':'','execution_timing':''}
+        unset={'completed_result':'','actual_model':'','usage':'','execution_timing':'','cache_cleanup':''}
     update={'$set':fields,'$inc':{'retry_count':1},'$push':{'retry_events':event}}
     if unset:update['$unset']=unset
     repo.collection.update_one({'_id':row['_id'],'status':'failed','attempt':row.get('attempt',0),

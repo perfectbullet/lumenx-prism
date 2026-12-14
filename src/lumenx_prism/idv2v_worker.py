@@ -10,7 +10,7 @@ import threading
 import time
 
 from PIL import Image
-from .idv2v import IDV2VJobs, KINDS, PREPARATION, GENERATION, Parameters, SCRIPT, AUTO_SCRIPT, SAM3_SCRIPT, versions, resolve, file_hash, geometry
+from .idv2v import IDV2VJobs, KINDS, PREPARATION, GENERATION, Parameters, SCRIPT, AUTO_SCRIPT, SAM3_SCRIPT, SAM3_RAW_SCRIPT_HASHES, SAM3_SINGLE_COUNT_SCRIPT_HASH, workflow_matches, resolve, file_hash, geometry
 from .idv2v_prepare import atomic, start_ticks
 from .comfy_idv2v import ComfyIDV2V, graph
 from .model_configs import ConfigError
@@ -59,7 +59,7 @@ class IDV2VWorker:
             release=not unresolved
             config=resolve(self.configs,job['request']['model_config_id'])
             if config['revision']!=job['model_config']['revision'] or config.get('_comfyui_runtime',{}).get('revision')!=job['model_config'].get('comfyui_runtime',{}).get('revision'):raise ConfigError('model_config_changed',409)
-            if versions(job['workflow_snapshot'].get('control_mode','sam2_box'))!=job['workflow_snapshot']:raise ConfigError('idv2v_workflow_changed',409)
+            if not workflow_matches(job['workflow_snapshot']):raise ConfigError('idv2v_workflow_changed',409)
             params=Parameters.model_validate(config['parameters'])
             if not self.jobs.acquire(job,group):
                 self.jobs.defer(job,reason='gpu_busy_or_paused',retry_seconds=params.queue_retry_seconds);yielded=True;return True
@@ -106,7 +106,11 @@ class IDV2VWorker:
         intent=job.get('process_intent');receipt_path=folder/'receipt.json'
         if not intent:
             # A successful matching control is reusable across style plans and models' seed changes.
-            for other in self.jobs.collection.find({'type':PREPARATION,'status':'succeeded','control_quality_status':{'$ne':'rejected'},'preparation_fingerprint':job['preparation_fingerprint']}).sort('created_at',-1):
+            reusable = [] if job['request'].get('sam3_prompt') is not None else self.jobs.collection.find({
+                'type':PREPARATION,'status':'succeeded','control_quality_status':{'$ne':'rejected'},
+                'preparation_fingerprint':job['preparation_fingerprint'],
+            }).sort('created_at',-1)
+            for other in reusable:
                 if other['model_config']['revision']!=job['model_config']['revision']:continue
                 try:manifest=checked_manifest(self.folder(other['_id']),other)
                 except (ConfigError,OSError,ValueError):continue
@@ -128,7 +132,9 @@ class IDV2VWorker:
                 service=services.get(str(params.sam3_api_config_id),require_enabled=True)
                 if job.get('sam3_service_snapshot')!={'id':service['_id'],'revision':service['revision']}:raise ConfigError('sam3_service_changed',409)
                 connection=services.connection(service)
-                payload.update(sam3_base_url=connection['base_url'],sam3_api_key=connection.get('api_key',''),sam3_checkpoint=params.sam3_checkpoint,timeout_seconds=params.timeout_seconds)
+                payload.update(sam3_base_url=connection['base_url'],sam3_api_key=connection.get('api_key',''),sam3_checkpoint=params.sam3_checkpoint,timeout_seconds=params.timeout_seconds,
+                               sam3_mask_cleanup=job['workflow_snapshot']['sam3_script'] not in SAM3_RAW_SCRIPT_HASHES,
+                               sam3_legacy_export=job['workflow_snapshot']['sam3_script']==SAM3_SINGLE_COUNT_SCRIPT_HASH)
             atomic(folder/'input.json',payload)
             (folder/'input.json').chmod(0o600)
             # Intent committed BEFORE spawn. A crash in this gap requires explicit reconciliation.
@@ -156,7 +162,10 @@ class IDV2VWorker:
             raise ConfigError('idv2v_control_preparation_failed',422)
         manifest=checked_manifest(folder,job);spec={k:manifest[k] for k in ('frame_count','fps','duration_seconds','width','height','has_audio','source_fps','timeline','geometry')}
         artifacts=[]
-        for name,role in [('normalized.mp4','normalized_source'),('control.mp4','control_preview')]:
+        exports=[('normalized.mp4','normalized_source'),('control.mp4','control_preview')]
+        if 'mask.mp4' in manifest['files']:
+            exports.append(('mask.mp4','sam3_mask'))
+        for name,role in exports:
             a=put_video(self.media,(folder/name).read_bytes(),job['_id'],role);a['role']=role;artifacts.append(a)
         first=self.media.put((folder/'source_frames/000000.png').read_bytes(),job_id=job['_id'],artifact_key='normalized_first_frame');first['role']='normalized_first_frame';artifacts.append(first)
         artifacts.append(put_report(self.media,manifest,job['_id']))

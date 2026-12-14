@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>首帧叠图对比 · Prism</title>
+  <link rel="stylesheet" href="/static/entities.css">
+  <link rel="stylesheet" href="/static/idv2v-frame-compare.css?v=20261130-compact-1">
+  <script defer src="/static/idv2v-frame-compare.js?v=20261130-compact-1"></script>
+</head>
+<body>
+<main class="frame-compare">
+  <header class="page-header">
+    <h1>首帧叠图对比</h1>
+    <a class="button" href="/tools/idv2v-video">返回 ID-V2V 视频生成</a>
+  </header>
+  <section class="card" aria-label="对比设置">
+    <div class="comparison-inputs">
+      <label>选择 ID-V2V 任务
+        <select id="taskSelect" disabled><option value="">正在读取最近的任务…</option></select>
+      </label>
+      <label>原片首帧<input id="sourceFile" type="file" accept="image/png,image/jpeg,image/webp"></label>
+      <label>风格首帧<input id="referenceFile" type="file" accept="image/png,image/jpeg,image/webp"></label>
+    </div>
+    <div class="comparison-controls">
+      <label for="opacity">风格图显示比例 <output id="opacityValue" for="opacity">50%</output></label>
+      <input id="opacity" type="range" min="0" max="100" value="50" disabled>
+      <label class="guide-control"><input id="guides" type="checkbox"> 显示参考线</label>
+    </div>
+    <p id="comparisonStatus" class="hint" role="status">选择任务，或从本地载入两张图。</p>
+  </section>
+  <div id="comparisonImages" class="comparison-images" hidden>
+    <figure class="overlay">
+      <figcaption>叠图</figcaption>
+      <canvas id="overlayCanvas" role="img" aria-label="原片和风格首帧叠图"></canvas>
+    </figure>
+    <div class="comparison-previews">
+      <figure><figcaption>原片首帧</figcaption><canvas id="sourceCanvas" role="img" aria-label="原片首帧"></canvas></figure>
+      <figure><figcaption>风格首帧</figcaption><canvas id="referenceCanvas" role="img" aria-label="风格首帧"></canvas></figure>
+    </div>
+  </div>
+</main>
+</body>
+</html>

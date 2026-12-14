@@ -70,6 +70,7 @@ def test_raw_worker_uses_gpu_pause_and_saves_audio_video(setup,monkeypatch):
     GPUControl(db).pause();assert worker.run_once() is False;adapter.submit.assert_not_called()
     GPUControl(db).resume();assert worker.run_once()
     result=jobs.get(j['id']);assert result['status']=='succeeded' and result['result']['requested_duration']==4
+    adapter.cleanup.assert_called_once()
     assert result['result']['artifacts'][0]['has_audio'] is True
     assert 'shot_id' not in result['result']
     graph=adapter.submit.call_args.args[0];assert graph['124']['inputs']['steps']==11

@@ -244,7 +244,7 @@ def test_preparation_cfr_conversion_and_empty_mask_receipt(setup,monkeypatch,emp
 # Automatic control is deliberately independent of the legacy manual script.
 def test_auto_request_and_fingerprint_keep_manual_contract(setup):
     db,cfg,media,jobs,manual,_=setup
-    legacy=manual.model_dump(mode='json',exclude={'control_mode','min_area_ratio','max_area_ratio','top_n'})
+    legacy=manual.model_dump(mode='json',exclude={'control_mode','min_area_ratio','max_area_ratio','top_n','sam3_prompt','name'})
     old=jobs.submit_idv2v(manual,'manual',cfg,media,PREPARATION)
     assert jobs.raw(old['id'])['request_hash']==digest({'type':PREPARATION,'input':legacy})
     assert jobs.raw(old['id'])['workflow_snapshot']==versions()
@@ -321,3 +321,121 @@ def test_sam3_service_fingerprint_and_gpu_group(setup):
     with pytest.raises(ValidationError):PreparationRequest(**{**req.model_dump(),'boxes':manual.boxes})
     db.comfyui_api_config.update_one({'_id':service['id']},{'$set':{'resource_group':'other-card'}})
     with pytest.raises(ConfigError,match='gpu_group_mismatch'):jobs.submit_idv2v(req,'wrong',cfg,media,PREPARATION)
+
+
+def test_sam3_prompt_changes_control_fingerprint(setup):
+    db, cfg, media, jobs, request, _ = setup
+    config_id = str(request.model_config_id)
+    config = cfg.get(config_id)
+    db.model_comfigs.update_one(
+        {'_id':config_id},
+        {'$set':{'parameters.sam3_api_config_id':str(config['comfyui_api_config_id'])}},
+    )
+    body = dict(model_config_id=request.model_config_id,source_video_media_id=request.source_video_media_id,
+                control_mode='sam3_person')
+    fixed = PreparationRequest(**body)
+    assert 'sam3_prompt' not in request_body(fixed)
+    people = PreparationRequest(**body,sam3_prompt=' person:8 ')
+    faces = PreparationRequest(**body,sam3_prompt='face:2')
+    people_job = jobs.submit_idv2v(people,'test-people',cfg,media,PREPARATION)
+    faces_job = jobs.submit_idv2v(faces,'test-faces',cfg,media,PREPARATION)
+    assert people_job['request']['sam3_prompt']=='person:8'
+    assert people_job['preparation_fingerprint']!=faces_job['preparation_fingerprint']
+    with pytest.raises(ValidationError):
+        PreparationRequest(**body,sam3_prompt='person:9')
+
+
+@pytest.mark.parametrize('duration, accepted', [(12, True), (30, True), (30.04, False)])
+def test_mask_test_duration_limit_does_not_extend_generation_controls(setup, duration, accepted):
+    db, cfg, media, jobs, manual, _ = setup
+    config = cfg.get(str(manual.model_config_id))
+    db.model_comfigs.update_one(
+        {'_id': config['_id']},
+        {'$set': {'parameters.sam3_api_config_id': str(config['comfyui_api_config_id'])}},
+    )
+    media.collection.update_one({'_id': str(manual.source_video_media_id)}, {'$set': {'duration_seconds': duration}})
+    control = PreparationRequest(model_config_id=manual.model_config_id,
+                                 source_video_media_id=manual.source_video_media_id, control_mode='sam3_person')
+    mask_test = control.model_copy(update={'sam3_prompt': 'person:2'})
+    with pytest.raises(ConfigError, match='idv2v_source_too_long'):
+        jobs.submit_idv2v(control, 'generation-control', cfg, media, PREPARATION)
+    if accepted:
+        assert jobs.submit_idv2v(mask_test, 'mask-test', cfg, media, PREPARATION)['id']
+    else:
+        with pytest.raises(ConfigError, match='idv2v_source_too_long'):
+            jobs.submit_idv2v(mask_test, 'mask-test', cfg, media, PREPARATION)
+
+
+def test_existing_sam3_workflow_snapshot_remains_usable():
+    for old_hash in LEGACY_SAM3_SCRIPT_HASHES:
+        snapshot = {**versions('sam3_person'),'sam3_script':old_hash}
+        assert workflow_matches(snapshot)
+        assert not workflow_matches({**snapshot,'workflow':'unexpected'})
+
+
+def test_mask_test_history_filters_and_paginates_newest_first(setup, monkeypatch):
+    db, cfg, media, jobs, request, _ = setup
+    config_id = str(request.model_config_id)
+    config = cfg.get(config_id)
+    db.model_comfigs.update_one({'_id':config_id},
+                                {'$set':{'parameters.sam3_api_config_id':str(config['comfyui_api_config_id'])}})
+    body = dict(model_config_id=request.model_config_id,source_video_media_id=request.source_video_media_id,
+                control_mode='sam3_person')
+    ids = []
+    start = utcnow()
+    for index, prompt in enumerate(('person:8','face:2','person:2',None)):
+        item = jobs.submit_idv2v(PreparationRequest(**body,sam3_prompt=prompt),f'history-{index}',cfg,media,PREPARATION)
+        db.ai_jobs.update_one({'_id':item['id']},{'$set':{'created_at':start+timedelta(seconds=index)}})
+        ids.append(item['id'])
+    monkeypatch.setenv('PRISM_SERVICE_AUTH_ENABLED','false')
+    monkeypatch.setitem(app.dependency_overrides,get_jobs,lambda:jobs)
+    with TestClient(app) as client:
+        first = client.get('/v1/idv2v/preparations?mask_tests_only=true&limit=2').json()
+        second = client.get('/v1/idv2v/preparations?mask_tests_only=true&limit=2&offset=2').json()
+        general = client.get('/v1/idv2v/preparations').json()
+    assert first['total']==second['total']==3
+    assert [item['id'] for item in first['items']]==[ids[2],ids[1]]
+    assert [item['id'] for item in second['items']]==[ids[0]]
+    assert [item['id'] for item in general['items']]==ids[::-1]
+
+
+def test_sam3_cleanup_fills_internal_gap_without_merging_people_or_padding():
+    np = pytest.importorskip('numpy')
+    pytest.importorskip('scipy')
+    from lumenx_prism.idv2v_sam3_prepare import clean_subject_mask
+    g = geometry(320,180,160,100)
+    mask = np.zeros((100,160),dtype=bool)
+    mask[16:95,15:60] = True
+    mask[16:95,90:150] = True
+    mask[30:55,25:45] = False
+    mask[:5] = True
+    result = clean_subject_mask(mask,g)
+    assert result[30:55,25:45].all()
+    assert not result[:,65:85].any()
+    assert not result[:5].any() and not result[95:].any()
+    assert (result | ~mask)[5:95].all()
+
+
+def test_sam3_multi_concept_budget():
+    from lumenx_prism.idv2v_sam3_prepare import sam3_object_limit
+    assert sam3_object_limit('face:2, white shirt:1')==3
+    assert sam3_object_limit('face:2, white shirt')==3
+    assert sam3_object_limit('person:8')==8
+    with pytest.raises(ValueError, match='之和'):
+        sam3_object_limit('person:8, face:1')
+
+
+def test_sam3_mask_test_default_and_custom_names(setup):
+    db, cfg, media, jobs, request, _ = setup
+    config_id = str(request.model_config_id)
+    config = cfg.get(config_id)
+    db.model_comfigs.update_one({'_id':config_id},
+                                {'$set':{'parameters.sam3_api_config_id':str(config['comfyui_api_config_id'])}})
+    body=dict(model_config_id=request.model_config_id,source_video_media_id=request.source_video_media_id,
+              control_mode='sam3_person',sam3_prompt='face:2, white shirt:1')
+    automatic=jobs.submit_idv2v(PreparationRequest(**body),'automatic-name',cfg,media,PREPARATION)
+    manual=jobs.submit_idv2v(PreparationRequest(**body,name=' 双人脸和衬衫 '),'manual-name',cfg,media,PREPARATION)
+    assert automatic['display_title']==mask_test_title(body['sam3_prompt'],automatic['created_at'])
+    assert 'name' not in automatic['request']
+    assert manual['display_title']==manual['request']['name']=='双人脸和衬衫'
+    assert automatic['preparation_fingerprint']==manual['preparation_fingerprint']

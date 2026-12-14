@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 from pydantic import Field, model_validator
 from pymongo.errors import DuplicateKeyError
@@ -12,6 +13,7 @@ from .style_transfer import Strict, ReviewRequest, put_report
 from .production_jobs import ProductionJobs
 from .model_configs import ConfigError, ModelConfigs
 from .jobs import utcnow
+from .idv2v_sam3_prepare import SAM3_MASK_TEST_MAX_SECONDS, sam3_object_limit
 
 PREPARATION='idv2v_control_preparation'
 GENERATION='idv2v_video_generation'
@@ -20,6 +22,17 @@ WORKFLOW=Path(__file__).parent/'workflows/idv2v-video-v1.json'
 SCRIPT=Path(__file__).with_name('idv2v_prepare.py')
 AUTO_SCRIPT=Path(__file__).with_name('idv2v_auto_prepare.py')
 SAM3_SCRIPT=Path(__file__).with_name('idv2v_sam3_prepare.py')
+# Both earlier SAM3 workflows emitted raw tracking masks. Preserve the
+# execution contract of jobs and control artifacts created with either version.
+SAM3_RAW_SCRIPT_HASHES=frozenset({
+    'e0ecf52f6092e2f327cc0b55bdbba5c397590cdf1339cd894fdeb5efa67af775',
+    '678512cc19d6fb4ce97f70a766e728cbf967b40e46e1e262121d2b65890af3c5',
+})
+SAM3_SINGLE_COUNT_SCRIPT_HASH='e1d3f13c3d5278b704e627d1d8ab1b6b0bffcd36c998dc6f69a3674c3fafc950'
+LEGACY_SAM3_SCRIPT_HASHES=SAM3_RAW_SCRIPT_HASHES | {
+    SAM3_SINGLE_COUNT_SCRIPT_HASH,
+    'c7445ea95f6c3c9f2935571b946c0e8f36a3f15d33a93ff159c5ef3c4537be61',
+}
 PRESETS={'portrait':(480,832),'landscape':(832,480)}
 
 class Parameters(Strict):
@@ -64,11 +77,20 @@ class PreparationRequest(Strict):
     min_area_ratio: float=Field(default=.005,ge=.0005,le=.5,allow_inf_nan=False)
     max_area_ratio: float=Field(default=.95,ge=.01,le=.995,allow_inf_nan=False)
     top_n: int=Field(default=5,ge=1,le=8)
+    sam3_prompt: str|None=Field(default=None,max_length=160)
+    name: str|None=Field(default=None,max_length=200)
 
     @model_validator(mode='after')
     def control_input(self):
         if self.control_mode=='sam2_box' and not self.boxes:raise ValueError('手动模式需要至少一个人物框')
         if self.control_mode in ('sam2_auto','sam3_person') and self.boxes:raise ValueError('自动模式不接受人物框，请切换为手动模式')
+        if self.sam3_prompt is not None:
+            self.sam3_prompt=self.sam3_prompt.strip()
+            if self.control_mode!='sam3_person' or not self.sam3_prompt or any(ord(c)<32 for c in self.sam3_prompt):
+                raise ValueError('请为 SAM3 输入有效的文本提示词')
+            sam3_object_limit(self.sam3_prompt)
+        if self.name is not None:
+            self.name=self.name.strip() or None
         if self.min_area_ratio>=self.max_area_ratio:raise ValueError('最小面积比例必须小于最大面积比例')
         return self
 
@@ -108,12 +130,27 @@ def versions(mode='sam2_box'):
     if mode=='sam3_person':result.update(control_mode=mode,sam3_script=file_hash(SAM3_SCRIPT))
     return result
 
+def workflow_matches(snapshot):
+    current=versions(snapshot.get('control_mode','sam2_box'))
+    if snapshot==current:
+        return True
+    sam3_script=snapshot.get('sam3_script')
+    return (snapshot.get('control_mode')=='sam3_person' and sam3_script in LEGACY_SAM3_SCRIPT_HASHES
+            and snapshot=={**current,'sam3_script':sam3_script})
+
 def request_body(request):
     body=request.model_dump(mode='json')
+    if isinstance(request,PreparationRequest):
+        for key in ('sam3_prompt','name'):
+            if body[key] is None:
+                body.pop(key)
     if isinstance(request,PreparationRequest) and request.control_mode=='sam2_box':
         # Keep old idempotency hashes, control fingerprints and queued jobs valid.
         for key in ('control_mode','min_area_ratio','max_area_ratio','top_n'):body.pop(key,None)
     return body
+def mask_test_title(prompt,created_at):
+    return f"{prompt} · {created_at.astimezone(ZoneInfo('Asia/Shanghai')):%Y-%m-%d %H:%M:%S}"
+
 def windows(count):
     if not 17<=count<=240:raise ConfigError('idv2v_frame_count_out_of_range',422)
     starts=[0]
@@ -148,7 +185,7 @@ def resolve(configs,id):
 def profiles(configs):
     rows=list(configs.collection.find({'record_type':'model','model':'id-v2v','enabled':True}))
     return {'items':[{'id':r['_id'],'name':r['name'],'revision':r['revision'],'presets':{k:{'width':w,'height':h} for k,(w,h) in PRESETS.items()},
-            'control_modes':(['sam3_person','sam2_box'] if r['parameters'].get('sam3_api_config_id') else ['sam2_auto','sam2_box']),'min_frames':17,'max_frames':240,'fps':[24,25],'parameters':{k:r['parameters'].get(k,d) for k,d in [('steps',30),('cfg',5),('shift',5)]}} for r in rows]}
+            'control_modes':(['sam3_person','sam2_box'] if r['parameters'].get('sam3_api_config_id') else ['sam2_auto','sam2_box']),'min_frames':17,'max_frames':240,'sam3_mask_test_max_seconds':SAM3_MASK_TEST_MAX_SECONDS,'fps':[24,25],'parameters':{k:r['parameters'].get(k,d) for k,d in [('steps',30),('cfg',5),('shift',5)]}} for r in rows]}
 
 class IDV2VJobs(ProductionJobs):
     def raw(self,id,kind=None):
@@ -161,6 +198,9 @@ class IDV2VJobs(ProductionJobs):
         if row['type']==PREPARATION:extra['control_quality_status']=row.get('control_quality_status','pending_review')
         # Filesystem paths and SAM interpreter settings remain server-side.
         result=self.public(row);result['model_config']={k:v for k,v in result['model_config'].items() if k!='parameters'}
+        prompt=row['request'].get('sam3_prompt') if row['type']==PREPARATION else None
+        if prompt and not row['request'].get('name') and (result.get('display_title') or '').startswith('ID-V2V人物控制 · '):
+            result['display_title']=mask_test_title(prompt,row['created_at'])
         extra['retryable']=row['status']=='failed' and row.get('error_code') in ('execution_outcome_unknown','comfy_execution_timeout','idv2v_result_fetch_failed','idv2v_preparation_pending_receipt')
         return result|extra
     def submit_idv2v(self,request,key,configs,media,kind):
@@ -175,7 +215,8 @@ class IDV2VJobs(ProductionJobs):
         if file_hash(path)!=source['sha256']:raise ConfigError('media_hash_mismatch',409)
         refs=[media.public(source)];extra={}
         if kind==PREPARATION:
-            if source.get('duration_seconds',0)>10.1:raise ConfigError('idv2v_source_too_long',422)
+            max_seconds=SAM3_MASK_TEST_MAX_SECONDS if request.sam3_prompt is not None else 10.1
+            if source.get('duration_seconds',0)>max_seconds:raise ConfigError('idv2v_source_too_long',422)
             if request.control_mode=='sam3_person':
                 from .comfy_api_configs import ComfyApiConfigs
                 if not params.sam3_api_config_id:raise ConfigError('sam3_service_not_configured',422)
@@ -185,7 +226,10 @@ class IDV2VJobs(ProductionJobs):
             control_keys=('preset','target_fps','boxes') if request.control_mode=='sam2_box' else ('preset','target_fps','control_mode','min_area_ratio','max_area_ratio','top_n')
             fp=digest({'source':source['sha256'],'request':{k:body[k] for k in control_keys},
                        'sam_checkpoint':params.sam_checkpoint_sha256,'sam_config':params.sam_config,'script':snapshot['preparation_script'],**({'auto_script':snapshot['auto_script']} if request.control_mode=='sam2_auto' else {})})
-            if request.control_mode=='sam3_person':fp=digest({'base':fp,'sam3_script':snapshot['sam3_script'],'service':extra['sam3_service_snapshot'],'checkpoint':params.sam3_checkpoint,'sha256':params.sam3_checkpoint_sha256})
+            if request.control_mode=='sam3_person':
+                fp=digest({'base':fp,'sam3_script':snapshot['sam3_script'],'service':extra['sam3_service_snapshot'],
+                           'checkpoint':params.sam3_checkpoint,'sha256':params.sam3_checkpoint_sha256,
+                           **({'sam3_prompt':request.sam3_prompt} if request.sam3_prompt is not None else {})})
             extra['preparation_fingerprint']=fp
         else:
             prep=self.raw(request.preparation_id,PREPARATION)
@@ -194,7 +238,7 @@ class IDV2VJobs(ProductionJobs):
             origin=self.raw(prep.get('control_origin_id',prep['_id']),PREPARATION)
             # Retain review records for problem localization without fabricating acceptance.
             snapshot=versions(prep['request'].get('control_mode','sam2_box'))
-            if prep['workflow_snapshot']!=snapshot:raise ConfigError('idv2v_control_version_mismatch',409)
+            if not workflow_matches(prep['workflow_snapshot']):raise ConfigError('idv2v_control_version_mismatch',409)
             if prep['request']['source_video_media_id']!=str(request.source_video_media_id) or prep['model_config']['id']!=str(request.model_config_id) or prep['model_config']['revision']!=config['revision'] or prep['reference_snapshot'][0]['sha256']!=source['sha256']:
                 raise ConfigError('idv2v_control_input_mismatch',409)
             image,ipath=media.get(str(request.stylized_first_frame_media_id))
@@ -210,10 +254,15 @@ class IDV2VJobs(ProductionJobs):
                 if plan.get('frame_index')!=0 or plan['case_id']!=request.context.case_id or plan['revision']!=request.context.plan_revision or selected.get('id')!=str(request.stylized_first_frame_media_id) or actual_source.get('id')!=str(request.source_video_media_id):
                     raise ConfigError('idv2v_style_plan_changed',409)
             extra.update(source_spec=prep['source_spec'],windows=[{**w,'state':'new'} for w in windows(prep['source_spec']['frame_count'])],preparation_fingerprint=prep['preparation_fingerprint'])
-        row=dict(_id=str(uuid4()),schema_version=1,type=kind,status='queued',phase='queued',created_at=utcnow(),started_at=None,finished_at=None,
+        created_at=utcnow()
+        display_title=body.get('name')
+        if not display_title:
+            prompt=body.get('sam3_prompt')
+            display_title=mask_test_title(prompt,created_at) if prompt else 'ID-V2V人物控制 · '+source['id'][:8]
+        row=dict(_id=str(uuid4()),schema_version=1,type=kind,status='queued',phase='queued',created_at=created_at,started_at=None,finished_at=None,
                  request=body,request_hash=rh,idempotency_key=key,model_config=ModelConfigs.snapshot(config),workflow_snapshot=snapshot,
                  effective_parameters={k:v for k,v in params.model_dump().items() if k in ('resource_group','steps','cfg','shift')},
-                 provider='comfyui',requested_model='id-v2v',display_title=body.get('name') or 'ID-V2V人物控制 · '+source['id'][:8],reference_snapshot=refs,effective_prompt=body.get('prompt',''),
+                 provider='comfyui',requested_model='id-v2v',display_title=display_title,reference_snapshot=refs,effective_prompt=body.get('prompt',''),
                  result=None,error_code=None,attempt=0,worker_id=None,lease_until=None,quality_status='pending_review',**extra)
         if kind==GENERATION:row['effective_parameters'].update(request.overrides.model_dump(exclude_none=True))
         try:self.collection.insert_one(row)

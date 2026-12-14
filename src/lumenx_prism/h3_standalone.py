@@ -1,6 +1,8 @@
 """Versioned H3 Standalone inputs and deterministic native ComfyUI graphs."""
 import hashlib
 import json
+from decimal import Decimal, ROUND_HALF_UP
+from math import ceil, floor, sqrt
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
@@ -10,6 +12,7 @@ from .model_configs import ConfigError
 
 MODES=('t2v','fl2va','ref2va')
 FPS=24
+MIN_DURATION=0.04
 
 class VideoReference(Strict):
     media_id:UUID
@@ -21,9 +24,11 @@ class H3StandaloneInput(Strict):
     prompt_mode:Literal['raw']='raw'
     name:str=Field(default='',max_length=100)
     prompt:str=Field(min_length=1,max_length=16000)
-    width:int=Field(default=1344,ge=256,le=2048,strict=True)
-    height:int=Field(default=768,ge=256,le=2048,strict=True)
-    duration_seconds:float=Field(default=5,ge=4,le=15,allow_inf_nan=False)
+    width:int|None=Field(default=None,ge=2,le=4096,strict=True)
+    height:int|None=Field(default=None,ge=2,le=4096,strict=True)
+    duration_seconds:float=Field(default=5,ge=MIN_DURATION,le=15,allow_inf_nan=False)
+    output_fps:int|None=Field(default=None,ge=1,le=120,strict=True,
+        description='FL2VA output frame rate. Set explicitly to request frame-exact output at any supported duration.')
     seed:int=Field(default=0,ge=0,le=2**53-1,strict=True)
     steps:int=Field(default=20,ge=1,le=50,strict=True)
     generate_audio:bool=True
@@ -43,8 +48,19 @@ class H3StandaloneInput(Strict):
 
     @model_validator(mode='after')
     def validate_mode(self):
-        if self.width%32 or self.height%32 or self.width*self.height>2_000_000:
-            raise ValueError('尺寸必须是32的倍数，总像素不超过2 MP')
+        if self.mode=='fl2va':
+            if (self.width is None)!=(self.height is None):
+                raise ValueError('宽度和高度须同时设置或同时省略')
+            if self.output_fps is not None or self.duration_seconds<4:
+                if output_timing(self.model_dump())[2] < (2 if self.last_frame_media_id else 1):
+                    raise ValueError('目标时长不足以容纳所需帧数')
+        else:
+            if self.output_fps is not None or self.duration_seconds<4:
+                raise ValueError('仅 FL2VA 支持输出帧率设置和 4 秒以下时长')
+            self.width=self.width if self.width is not None else 1344
+            self.height=self.height if self.height is not None else 768
+            if any(not 256<=size<=2048 or size%32 for size in (self.width,self.height)) or self.width*self.height>2_000_000:
+                raise ValueError('尺寸必须是32的倍数，总像素不超过2 MP')
         refs=self.reference_media_ids+self.reference_audio_media_ids+[v.media_id for v in self.video_references]
         frames=[id for id in (self.first_frame_media_id,self.last_frame_media_id) if id]
         if self.mode=='t2v' and (refs or frames):raise ValueError('T2V不接收参考素材')
@@ -62,6 +78,38 @@ class H3StandaloneInput(Strict):
 def frame_count(seconds):
     length=max(5,round(seconds*FPS))
     return length+((5-length%17)%17)
+
+
+def output_timing(request):
+    """Return native frame count, output FPS and output frame count."""
+    seconds=request['duration_seconds']
+    fps=request.get('output_fps')
+    if request['mode']=='fl2va' and (fps is not None or seconds<4):
+        fps=fps or FPS
+        frames=int((Decimal(str(seconds))*fps).to_integral_value(rounding=ROUND_HALF_UP))
+        length=max(5,(2*FPS*frames+fps)//(2*fps))
+        native=length+((5-length%17)%17)
+        return native,fps,frames
+    native=frame_count(seconds)
+    return native,FPS,native
+
+
+def resolve_size(request, refs):
+    if request['mode']=='fl2va' and request['width'] is None:
+        first=refs[0]
+        if not all(isinstance(first.get(key),int) and 2<=first[key]<=4096 for key in ('width','height')):
+            raise ConfigError('h3_first_frame_size_unsupported',422)
+        request.update(width=first['width'],height=first['height'])
+    return request
+
+
+def native_size(width, height):
+    """Fit FL2VA inference to the existing canvas limits and align to 32 pixels."""
+    scale=min(1,2048/width,2048/height,sqrt(2_000_000/(width*height)))
+    aligned=[max(256,ceil(size*scale/32)*32) for size in (width,height)]
+    if aligned[0]*aligned[1]>2_000_000:
+        aligned=[max(256,floor(size*scale/32)*32) for size in (width,height)]
+    return tuple(aligned)
 
 
 def template(mode):
@@ -91,7 +139,10 @@ def references(payload,media):
 def build(request,prompt,uploaded,job_id):
     p=H3StandaloneInput.model_validate(request);g=template(p.mode)
     if len(uploaded)!=len(p.input_media_ids):raise ConfigError('h3_reference_count_mismatch',422)
-    entry=g['104']['inputs'];entry.update(prompt=prompt,width=p.width,height=p.height,length=frame_count(p.duration_seconds))
+    width,height=p.width or 1344,p.height or 768
+    if p.mode=='fl2va':
+        width,height=native_size(width,height)
+    entry=g['104']['inputs'];entry.update(prompt=prompt,width=width,height=height,length=output_timing(request)[0])
     g['15']['inputs']['noise_seed']=p.seed;g['9']['inputs']['steps']=p.steps
     g['92']['inputs']['filename_prefix']='prism/'+job_id+'/video'
     if not p.generate_audio:g['91']['inputs'].pop('audio',None)

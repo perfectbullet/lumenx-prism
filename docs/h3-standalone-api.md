@@ -40,8 +40,9 @@
 |---|---|
 | name | 可选，最多100字 |
 | prompt | 原样传入，非空，最多16000字；不自动润色 |
-| width / height | 默认1344×768；各256～2048、32倍数，总像素不超过2,000,000 |
-| duration_seconds | 4～15秒，默认5；实际帧数向上对齐 |
+| width / height | FL2VA 同时省略时取首帧原尺寸，也可同时设置（每边 2～4096）。T2V / Ref2VA 默认 1344×768，每边 256～2048、32 倍数，总像素不超过 2,000,000 |
+| duration_seconds | 默认 5。FL2VA 接收 0.04～15 秒，最终按整帧输出；T2V / Ref2VA 接收 4～15 秒 |
+| output_fps | 仅 FL2VA 接收，整数 1～120。显式指定时按目标时长精确导出；4 秒以下省略时用 24 fps，旧的 4 秒以上请求省略时沿用原有帧数对齐行为 |
 | seed | 0～9007199254740991整数 |
 | steps | 1～50整数，默认20 |
 | generate_audio | 默认true；false断开CreateVideo音轨，不要求输出有音轨 |
@@ -49,6 +50,19 @@
 | ref_image_size | match（默认）或max，Ref2VA参考图片精度 |
 
 24 fps、res_multistep、simple、denoise=1 保持模板推荐值。帧数计算：`n=max(5,round(seconds*24)); n+=((5-n%17)%17)`。5秒对应124帧（约5.17秒），4秒对应107帧（约4.46秒），8秒对应192帧，15秒对应362帧。来源文档部分示例（5秒73帧、8秒124帧）与其公式不一致，Prism使用实际节点要求，不沿用错误示例。页面显示对齐预期，最终时长读取生成媒体。
+
+FL2VA 精确导出将 `duration_seconds × output_fps` 四舍五入为目标帧数，至少一帧；提供尾帧时至少两帧。H3 仍按 24 fps 和 17k+5 帧网格推理。导出时重采样到目标帧数，并在请求的宽高上保存。开启声音时音轨随成片时长调整。短于 4 秒属于测试范围。示例中省略宽高，首帧若为 832×480，成片即为 832×480、25 fps、58 帧、2.32 秒。
+
+```json
+{
+  "mode": "fl2va",
+  "prompt": "[Shot 1] A continuous transition between the reference frames.",
+  "first_frame_media_id": "00000000-0000-4000-8000-000000000103",
+  "last_frame_media_id": "00000000-0000-4000-8000-000000000160",
+  "duration_seconds": 2.32,
+  "output_fps": 25
+}
+```
 
 ### 尺寸与 MP 对照
 

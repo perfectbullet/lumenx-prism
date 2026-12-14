@@ -17,8 +17,8 @@ from lumenx_prism.model_configs import ConfigError
 from lumenx_prism.api import app,get_jobs,get_model_configs,get_media
 
 
-def image(media,color='red'):
-    f=io.BytesIO();Image.new('RGB',(64,64),color).save(f,format='PNG');return media.put(f.getvalue())
+def image(media,color='red',size=(64,64)):
+    f=io.BytesIO();Image.new('RGB',size,color).save(f,format='PNG');return media.put(f.getvalue())
 
 
 def request(mode='t2v',**values):return H3StandaloneInput(mode=mode,prompt='integrated_multimodal_description: a quiet room. Audio: quiet wind.',**values)
@@ -117,12 +117,16 @@ def test_saved_jobs_mode_history_and_in_place_versions(setup):
 
 @pytest.mark.parametrize('mode,generate_audio',[('t2v',True),('t2v',False),('fl2va',True),('ref2va',True)])
 def test_worker_executes_mode_and_preserves_gpu_pause(setup,monkeypatch,mode,generate_audio):
-    db,jobs,cfg,media,*_=setup;a=image(media)
+    db,jobs,cfg,media,*_=setup;a=image(media,size=(256,256))
     values={'first_frame_media_id':a['id']} if mode=='fl2va' else {'reference_media_ids':[a['id']]} if mode=='ref2va' else {}
     p=request(mode,generate_audio=generate_audio,**values);j=jobs.submit_new('video_generation',p,'run-'+mode,cfg,media)
     adapter=Mock();adapter.idle.return_value=True;adapter.upload.return_value='ref.png';adapter.submit.return_value='pid'
     adapter.history.return_value={'status':{'completed':True,'status_str':'success'},'outputs':{'92':{'videos':[{'filename':'out.mp4'}]}}}
     adapter.actual_model='h3';adapter.usage=None
+    def cleanup():
+        assert db.ai_resources.find_one({'job_id':j['id']})
+        return {'status':'cleanup_error','error':'ConnectError'}
+    adapter.cleanup.side_effect=cleanup
     monkeypatch.setattr('lumenx_prism.production_worker.put_video',lambda *a,**kw:{'id':'out','has_audio':generate_audio})
     worker=ProductionWorker(jobs,cfg,media,'modes',['video_generation'],adapter_factory=lambda _:adapter)
     GPUControl(db).pause();assert worker.run_once() is False
@@ -130,7 +134,67 @@ def test_worker_executes_mode_and_preserves_gpu_pause(setup,monkeypatch,mode,gen
     out=jobs.get(j['id']);assert out['status']=='succeeded',out
     assert out['result']['mode']==mode and out['result']['frame_count']==124
     assert adapter.submit.call_args.args[0]['104']['class_type']==('MiniMaxH3ReferenceToVideo' if mode=='ref2va' else 'MiniMaxH3ImageToVideo')
+    adapter.cleanup.assert_called_once()
+    assert out['cache_cleanup']['status']=='cleanup_error'
+    calls=[call[0] for call in adapter.method_calls]
+    assert calls.index('history')<calls.index('cleanup')<calls.index('download')
     assert not db.ai_resources.find_one()
+
+
+def test_fl2va_precise_http_and_worker_export(setup, monkeypatch, tmp_path):
+    _,jobs,cfg,media,*_=setup
+    first=image(media,size=(319,255))
+    last=image(media,'blue',size=(320,256))
+    payload={'mode':'fl2va','prompt':'The scene changes from red to blue.','duration_seconds':2.32,
+             'output_fps':25,'first_frame_media_id':first['id'],'last_frame_media_id':last['id']}
+    monkeypatch.setenv('AI_SERVICE_API_KEY','h3-test')
+    monkeypatch.setitem(app.dependency_overrides,get_jobs,lambda:jobs)
+    monkeypatch.setitem(app.dependency_overrides,get_model_configs,lambda:cfg)
+    monkeypatch.setitem(app.dependency_overrides,get_media,lambda:media)
+    url='/v1/videos/h3/fl2va/jobs'
+    with TestClient(app) as client:
+        client.headers.update({'Authorization':'Bearer h3-test','Idempotency-Key':'exact-fl2va'})
+        response=client.post(url,json=payload)
+        assert response.status_code==202,response.text
+        job=response.json()
+        assert (job['request']['width'],job['request']['height'])==(319,255)
+        assert client.post(url,json=payload).json()['id']==job['id']
+        assert client.post(url,json={**payload,'width':320}).status_code==422
+        assert client.post(url,json={**payload,'duration_seconds':0.04}).status_code==422
+        assert client.post(url,json={**payload,'mode':'t2v'}).status_code==422
+        response=client.post(url+'/'+job['id']+'/update',json=payload,
+                             headers={'Idempotency-Key':'exact-update','X-Input-Revision':'1'})
+        assert response.status_code==200,response.text
+        assert response.json()['request']['output_fps']==25
+
+    source=tmp_path/'native.mp4'
+    subprocess.run(['ffmpeg','-nostdin','-v','error','-f','lavfi','-i','color=black:s=320x256:r=24',
+                    '-f','lavfi','-i','sine=frequency=220:duration=2.333333',
+                    '-vf',"drawbox=color=red:t=fill:enable='eq(n,0)',drawbox=color=blue:t=fill:enable='eq(n,55)'",
+                    '-frames:v','56','-c:v','libx264','-c:a','aac',str(source)],check=True)
+    adapter=Mock()
+    adapter.idle.return_value=True
+    adapter.upload.side_effect=['first.png','last.png']
+    adapter.submit.return_value='pid'
+    adapter.history.return_value={'status':{'completed':True,'status_str':'success'},
+                                  'outputs':{'92':{'videos':[{'filename':'native.mp4'}]}}}
+    adapter.download.return_value=source.read_bytes()
+    ProductionWorker(jobs,cfg,media,'exact',['video_generation'],adapter_factory=lambda _:adapter).run_once()
+    row=jobs.get(job['id'])
+    assert row['status']=='succeeded',row.get('error_code')
+    graph=adapter.submit.call_args.args[0]
+    assert (graph['104']['inputs']['width'],graph['104']['inputs']['height'],graph['104']['inputs']['length'])==(320,256,56)
+    assert graph['91']['inputs']['fps']==24
+    result=row['result']
+    artifact=result['artifacts'][0]
+    assert (result['fps'],result['frame_count'])==(25,58)
+    assert (artifact['width'],artifact['height'],artifact['duration_seconds'],artifact['frame_count'],artifact['has_audio'])==(319,255,2.32,58,True)
+    _,filepath=media.get(artifact['id'])
+    data=subprocess.check_output(['ffmpeg','-v','error','-i',str(filepath),'-vf',"select='eq(n,0)+eq(n,57)',scale=2:2",
+                                  '-vsync','0','-f','rawvideo','-pix_fmt','rgb24','pipe:1'])
+    assert len(data)==24
+    assert data[0]>220 and data[2]<20
+    assert data[12]<20 and data[14]>220
 
 
 def test_api_mode_auth_upload_validation_and_history(setup,monkeypatch):
